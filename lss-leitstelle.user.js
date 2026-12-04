@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         LSS Leitstellenansicht
 // @namespace    https://eihsing360.de/lss
-// @version      1.19.0
+// @version      1.19.1
 // @description  Leitstellenspiel.de als Leitstelle: zwei Fenster (#dispo + #karte), ein Bildschirm (#einzel) oder Handy (#handy), Gebäude-/Lehrgangsübersicht (#gebaeude). Einsatzhelfer mit Engpass-Warnung, KH-Betten, Fahrzeug-Benennung, Töne, zwei Designs.
 // @author       Matze
 // @match        https://www.leitstellenspiel.de/
@@ -924,6 +924,28 @@
     const btn = e.target.closest('[data-lst-htab]');
     if (btn) setHtab(btn.dataset.lstHtab);
   });
+  // Cookie-Hinweis des Spiels liegt unten unter den Reitern – über die Reiter heben, damit "OK" erreichbar ist
+  function fixCookieBar() {
+    if (state.mode !== 'handy') return;
+    [...document.body.children].forEach(el => {
+      if (el.id && el.id.startsWith('lst-')) return;
+      if (!/Cookies helfen uns/i.test(el.textContent || '')) return;
+      const cands = [el, ...el.querySelectorAll('*')].filter(x => /fixed|sticky/.test(getComputedStyle(x).position));
+      const bar = cands[0] || el;
+      if (bar.__lstCookieFix) return;
+      bar.__lstCookieFix = true;
+      bar.style.setProperty('position', 'fixed', 'important');
+      bar.style.setProperty('bottom', 'var(--lst-tabs)', 'important');
+      bar.style.setProperty('top', 'auto', 'important');
+      bar.style.setProperty('left', '0', 'important');
+      bar.style.setProperty('right', '0', 'important');
+      bar.style.setProperty('z-index', '10090', 'important');
+      bar.style.setProperty('max-height', '50vh', 'important');
+      bar.style.setProperty('overflow-y', 'auto', 'important');
+    });
+  }
+  setInterval(fixCookieBar, 2000);
+
   function updateTabBadges(missions, s5) {
     if (state.mode !== 'handy') return;
     const set = (id, n, title) => {
