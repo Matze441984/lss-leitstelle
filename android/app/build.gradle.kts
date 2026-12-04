@@ -44,9 +44,10 @@ android {
 }
 
 // Das Userscript aus dem Repo-Hauptordner als Fallback in die App packen
-val copyUserscript by tasks.registering(Copy::class) {
+val userscriptDir = layout.buildDirectory.dir("generated/userscript").get().asFile
+val copyUserscript = tasks.register<Copy>("copyUserscript") {
     from(rootProject.file("../lss-leitstelle.user.js"))
-    into(layout.buildDirectory.dir("generated/userscript"))
+    into(userscriptDir)
 }
-android.sourceSets.getByName("main").assets.srcDir(layout.buildDirectory.dir("generated/userscript"))
+android.sourceSets.getByName("main").assets.srcDir(userscriptDir)
 tasks.named("preBuild") { dependsOn(copyUserscript) }
