@@ -44,7 +44,18 @@ jobs:
           SIGNING_STORE_PASSWORD: ${{ secrets.SIGNING_PASSWORD }}
           SIGNING_KEY_ALIAS: lss
           SIGNING_KEY_PASSWORD: ${{ secrets.SIGNING_PASSWORD }}
-        run: gradle --no-daemon assembleRelease
+        run: |
+          set -o pipefail
+          gradle --no-daemon --stacktrace assembleRelease 2>&1 | tee "$RUNNER_TEMP/build.log"
+
+      - name: Fehler als Hinweis ausgeben
+        if: failure()
+        run: |
+          # Fehlermeldung als Annotation, damit sie ohne Log-Zugriff lesbar ist
+          sed -n '/What went wrong/,/Try:/p; /error:/p; /e: /p' "$RUNNER_TEMP/build.log" | head -60 > err.txt || true
+          [ -s err.txt ] || tail -60 "$RUNNER_TEMP/build.log" > err.txt
+          msg=$(sed ':a;N;$!ba;s/%/%25/g;s/\r/%0D/g;s/\n/%0A/g' err.txt)
+          echo "::error title=Gradle-Fehler::$msg"
 
       - name: APK umbenennen
         run: cp android/app/build/outputs/apk/release/app-release.apk "LSS-Leitstelle-1.0.${{ github.run_number }}.apk"
