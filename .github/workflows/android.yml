@@ -1,0 +1,62 @@
+name: Android-App bauen
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'android/**'
+      - '.github/workflows/android.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - uses: gradle/actions/setup-gradle@v5
+        with:
+          gradle-version: current
+
+      - name: Signierschlüssel entschlüsseln
+        env:
+          SIGNING_PASSWORD: ${{ secrets.SIGNING_PASSWORD }}
+        run: |
+          if [ -z "$SIGNING_PASSWORD" ]; then
+            echo "::error::Secret SIGNING_PASSWORD fehlt – siehe README"; exit 1
+          fi
+          openssl enc -d -aes-256-cbc -pbkdf2 -iter 300000 -in android/signing/release.jks.enc \
+            -out "$RUNNER_TEMP/release.jks" -pass env:SIGNING_PASSWORD
+          echo "SIGNING_KEYSTORE_FILE=$RUNNER_TEMP/release.jks" >> "$GITHUB_ENV"
+
+      - name: APK bauen
+        working-directory: android
+        env:
+          BUILD_NUMBER: ${{ github.run_number }}
+          SIGNING_STORE_PASSWORD: ${{ secrets.SIGNING_PASSWORD }}
+          SIGNING_KEY_ALIAS: lss
+          SIGNING_KEY_PASSWORD: ${{ secrets.SIGNING_PASSWORD }}
+        run: gradle --no-daemon assembleRelease
+
+      - name: APK umbenennen
+        run: cp android/app/build/outputs/apk/release/app-release.apk "LSS-Leitstelle-1.0.${{ github.run_number }}.apk"
+
+      - name: Release veröffentlichen
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: app-1.0.${{ github.run_number }}
+          name: LSS Leitstelle App 1.0.${{ github.run_number }}
+          make_latest: true
+          body: |
+            Android-App für Leitstellenspiel.de mit eingebauter Leitstellenansicht (Handy-Modus).
+            Installieren: APK unten herunterladen und öffnen. Updates einfach drüber installieren.
+            Das Skript selbst aktualisiert sich bei jedem App-Start automatisch aus diesem Repo.
+          files: LSS-Leitstelle-1.0.${{ github.run_number }}.apk
