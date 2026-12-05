@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         LSS Leitstellenansicht
 // @namespace    https://eihsing360.de/lss
-// @version      1.20.2
+// @version      1.20.3
 // @description  Leitstellenspiel.de als Leitstelle: zwei Fenster (#dispo + #karte), ein Bildschirm (#einzel) oder Handy (#handy), Gebäude-/Lehrgangsübersicht (#gebaeude). Einsatzhelfer mit Engpass-Warnung, KH-Betten, Fahrzeug-Benennung, Töne, zwei Designs.
 // @author       Matze
 // @match        https://www.leitstellenspiel.de/
@@ -969,6 +969,24 @@
     set('einsaetze', (missions.find(m => m.label === 'Notfall') || {}).n || 0);
     set('funk', s5);
   }
+
+  // Nach Standby / Bildschirm aus / App im Hintergrund verpasst das Spiel Live-Meldungen:
+  // erledigte Einsätze bleiben in der Liste stehen, Zähler stimmen nicht. Dann beim Zurückkommen neu laden.
+  let lastBeat = Date.now(), slept = false;
+  const wakeReload = () => {
+    if (!state.mode || document.visibilityState !== 'visible') return;
+    slept = false;
+    location.reload();
+  };
+  setInterval(() => {
+    const now = Date.now();
+    if (now - lastBeat > 180000) slept = true;
+    lastBeat = now;
+    if (slept) wakeReload();
+  }, 10000);
+  document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState === 'visible' && (slept || Date.now() - lastBeat > 180000)) wakeReload();
+  });
 
   // Befehle der PC-App (Tastenkürzel, Klick auf Benachrichtigung, Einstellungen)
   window.__lstAppApi = {

@@ -223,14 +223,22 @@ public class MainActivity extends Activity {
         web.saveState(outState);
     }
 
+    private long pausedAt = 0;
+
     @Override
     protected void onResume() {
         super.onResume();
         web.onResume();
+        // Länger als 2 Minuten im Hintergrund: Spiel hat Live-Meldungen verpasst → neu laden (Skript frisch holen)
+        if (pausedAt > 0 && System.currentTimeMillis() - pausedAt > 120000) {
+            refreshScriptInBackground(() -> web.reload());
+        }
+        pausedAt = 0;
     }
 
     @Override
     protected void onPause() {
+        pausedAt = System.currentTimeMillis();
         CookieManager.getInstance().flush();
         web.onPause();
         super.onPause();
