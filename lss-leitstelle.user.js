@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         LSS Leitstellenansicht
 // @namespace    https://eihsing360.de/lss
-// @version      1.20.3
+// @version      1.21.0
 // @description  Leitstellenspiel.de als Leitstelle: zwei Fenster (#dispo + #karte), ein Bildschirm (#einzel) oder Handy (#handy), Gebäude-/Lehrgangsübersicht (#gebaeude). Einsatzhelfer mit Engpass-Warnung, KH-Betten, Fahrzeug-Benennung, Töne, zwei Designs.
 // @author       Matze
 // @match        https://www.leitstellenspiel.de/
@@ -392,7 +392,15 @@
   #lst-tabs button .lst-t-badge { position:absolute; top:4px; left:calc(50% + 6px); min-width:18px; height:18px; padding:0 4px; border-radius:9px;
        background:#e53935; color:#fff; font:700 11px/18px Arial, sans-serif; box-sizing:border-box; }
   #lst-tabs button .lst-t-badge:empty { display:none; }
-  body.lst-mode-handy #lst-bar { gap:6px; padding:0 6px; }
+  body.lst-mode-handy #lst-bar { gap:4px 6px; padding:3px 6px; flex-wrap:wrap; align-content:center; overflow:hidden; }
+  body.lst-mode-handy #lst-counts { order:99; flex:0 0 100% !important; overflow-x:auto; overflow-y:hidden; white-space:nowrap; }
+  body.lst-mode-handy #lst-bar .lst-spacer { display:block !important; flex:1 1 auto; }
+  #lst-sprechbar { display:none; }
+  body.lst-mode-handy.lst-has-s5 { --lst-sb:46px; }
+  body.lst-mode-handy.lst-has-s5 #lst-sprechbar { display:flex; position:fixed; left:0; right:0; bottom:var(--lst-tabs); height:var(--lst-sb); z-index:10065;
+       align-items:center; justify-content:center; gap:8px; background:#c62828; color:#fff; font:700 15px "Segoe UI", Arial, sans-serif;
+       border-top:2px solid #ff5252; cursor:pointer; -webkit-tap-highlight-color:transparent; animation:lst-sb-pulse 2s ease-in-out infinite; }
+  @keyframes lst-sb-pulse { 50% { background:#e53935; } }
   body.lst-mode-handy #lst-bar .lst-title, body.lst-mode-handy #lst-bar .lst-date, body.lst-mode-handy #lst-bar .lst-sep,
   body.lst-mode-handy #lst-bar .lst-spacer, body.lst-mode-handy #lst-bar [data-lst-mode], body.lst-mode-handy #lst-open-other,
   body.lst-mode-handy #lst-btn-stations, body.lst-mode-handy #lst-btn-home, body.lst-mode-handy #lst-btn-sethome,
@@ -408,7 +416,7 @@
        bottom:calc(var(--lst-tabs) + var(--lst-status)) !important; width:auto !important; height:auto !important; padding:0 !important; margin:0 !important; z-index:1; }
   body.lst-mode-handy #map { width:100% !important; height:100% !important; }
   body.lst-mode-handy #missions_outer, body.lst-mode-handy #radio_outer { position:fixed !important; top:var(--lst-top) !important; left:0 !important; right:0 !important;
-       bottom:var(--lst-tabs) !important; width:auto !important; height:auto !important; display:none !important; flex-direction:column; margin:0 !important;
+       bottom:calc(var(--lst-tabs) + var(--lst-sb, 0px)) !important; width:auto !important; height:auto !important; display:none !important; flex-direction:column; margin:0 !important;
        padding:0 !important; box-sizing:border-box; z-index:20; opacity:1 !important; visibility:visible !important; pointer-events:auto !important; }
   body.lst-mode-handy.lst-htab-einsaetze #missions_outer, body.lst-mode-handy.lst-htab-funk #radio_outer { display:flex !important; }
   body.lst-mode-handy #missions, body.lst-mode-handy #radio, body.lst-mode-handy #radio > .panel {
@@ -424,10 +432,10 @@
        align-items:center; gap:6px; padding:0 6px; box-sizing:border-box; font:600 12px "Segoe UI", Arial, sans-serif; overflow-x:auto; }
   body.lst-mode-handy:not(.lst-htab-karte) #lst-status { display:none !important; }
   body.lst-mode-handy.lst-htab-wachen #lst-stations { display:flex !important; flex-direction:column; position:fixed; top:var(--lst-top); left:0; right:0;
-       bottom:var(--lst-tabs); width:auto; z-index:25; box-sizing:border-box; font:14px "Segoe UI", Arial, sans-serif; }
+       bottom:calc(var(--lst-tabs) + var(--lst-sb, 0px)); width:auto; z-index:25; box-sizing:border-box; font:14px "Segoe UI", Arial, sans-serif; }
   body.lst-mode-handy:not(.lst-htab-wachen) #lst-stations { display:none !important; }
   body.lst-mode-handy.lst-htab-gebaeude #lst-bld { display:flex; flex-direction:column; position:fixed; top:var(--lst-top); left:0; right:0;
-       bottom:var(--lst-tabs); z-index:25; font:13px "Segoe UI", Arial, sans-serif; overflow:hidden; }
+       bottom:calc(var(--lst-tabs) + var(--lst-sb, 0px)); z-index:25; font:13px "Segoe UI", Arial, sans-serif; overflow:hidden; }
   body.lst-mode-handy #lst-bld .lst-b-top input[type=search] { width:100%; }
   body.lst-mode-handy #lst-bld > div { overflow-x:auto; }
   body.lst-mode-handy #lightbox_background { position:fixed !important; top:var(--lst-top) !important; left:0 !important; right:0 !important;
@@ -831,6 +839,9 @@
   tabsEl.id = 'lst-tabs';
   tabsEl.innerHTML = HTABS.map(t => `<button type="button" data-lst-htab="${t.id}"><span class="lst-t-ico">${t.ico}</span>${t.label}<span class="lst-t-badge"></span></button>`).join('');
   document.body.appendChild(tabsEl);
+  const sprechBar = document.createElement('div');
+  sprechBar.id = 'lst-sprechbar';
+  document.body.appendChild(sprechBar);
 
   const statusBar = document.createElement('div');
   statusBar.id = 'lst-status';
@@ -879,7 +890,7 @@
     if (state.mode === 'gebaeude') openBuildingsView();
     b.classList.toggle('lst-in-app', !!APP);
     if (state.mode === 'handy') { ensureViewport(); setHtab(state.htab, true); }
-    else HTABS.forEach(t => b.classList.remove('lst-htab-' + t.id));
+    else { HTABS.forEach(t => b.classList.remove('lst-htab-' + t.id)); b.classList.remove('lst-has-s5'); }
     applyTheme();
     updateSoundBtn();
     updateStationsBtn();
@@ -899,6 +910,7 @@
 
   // ---------- Handy ----------
   state.htab = HTABS.some(t => t.id === safeGet('lst-htab')) ? safeGet('lst-htab') : 'einsaetze';
+  const HANDY_BAR = 64;   // Handy: zweizeilige Kopfzeile (oben Uhr + Knöpfe, darunter die Zähler)
   const bldVisible = () => state.mode === 'gebaeude' || (state.mode === 'handy' && state.htab === 'gebaeude');
   // Telefon erkennen – unabhängig vom Viewport (ohne viewport-Meta meldet das Handy 980 px Breite)
   function isPhone() {
@@ -933,6 +945,10 @@
     if (t === 'wachen') { state.stationsOpen = true; loadBuildings(); renderStations(); }
     if (t === 'gebaeude') openBuildingsView();
   }
+  sprechBar.addEventListener('click', () => {
+    if (namesBox.classList.contains('lst-open') && namesBox.dataset.kind === 'sprech') { namesBox.classList.remove('lst-open'); return; }
+    openSprechBox();
+  });
   tabsEl.addEventListener('click', e => {
     const btn = e.target.closest('[data-lst-htab]');
     if (btn) setHtab(btn.dataset.lstHtab);
@@ -968,6 +984,9 @@
     };
     set('einsaetze', (missions.find(m => m.label === 'Notfall') || {}).n || 0);
     set('funk', s5);
+    document.body.classList.toggle('lst-has-s5', s5 > 0);
+    const txt = s5 ? `📻 ${s5} Sprechwunsch${s5 > 1 ? 'e' : ''} – tippen zum Abarbeiten` : '';
+    if (sprechBar.textContent !== txt) sprechBar.textContent = txt;
   }
 
   // Nach Standby / Bildschirm aus / App im Hintergrund verpasst das Spiel Live-Meldungen:
@@ -1047,7 +1066,9 @@
   function updateTop() {
     const nav = document.getElementById('col_navbar_holder');
     const navVisible = nav && getComputedStyle(nav).display !== 'none';
-    const top = CFG.barHeight + (navVisible ? nav.offsetHeight : 0);
+    const barH = state.mode === 'handy' ? HANDY_BAR : CFG.barHeight;
+    document.documentElement.style.setProperty('--lst-bar', barH + 'px');
+    const top = barH + (navVisible ? nav.offsetHeight : 0);
     document.documentElement.style.setProperty('--lst-top', top + 'px');
   }
 
