@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         LSS Leitstellenansicht
 // @namespace    https://eihsing360.de/lss
-// @version      1.22.1
+// @version      1.22.2
 // @description  Leitstellenspiel.de als Leitstelle: zwei Fenster (#dispo + #karte), ein Bildschirm (#einzel) oder Handy (#handy), Gebäude-/Lehrgangsübersicht (#gebaeude). Einsatzhelfer mit Engpass-Warnung, KH-Betten, Fahrzeug-Benennung, Töne, zwei Designs.
 // @author       Matze
 // @match        https://www.leitstellenspiel.de/
@@ -2034,9 +2034,19 @@
 
   // Anhänger brauchen ihr Zugfahrzeug von derselben Wache – fehlt es in der Auswahl, wird das nächste passende dazugenommen
   const TRAILER_TRACTIVE = { 178: [176], 141: [140, 138], 110: [41], 112: [122], 101: [123], 102: [123], 44: [41, 39, 45], 43: [42], 183: [181], 146: [145], 92: [93], 66: [65], 67: [65], 68: [65] };
+  // Fahrzeuge, die nur zusammen Sinn ergeben: Logistik-Verpflegung = LKW + Anhänger + MTW mit dem Rest des Trupps
+  const COMPANIONS = { 176: [177], 178: [177] };
   function ensureTractives(doc) {
     const all = [...doc.querySelectorAll('.vehicle_checkbox')];
     const bOf = cb => String(cb.getAttribute('building_id') || '').split('_')[0];
+    all.filter(cb => cb.checked && COMPANIONS[cb.getAttribute('vehicle_type_id')]).forEach(v => {
+      COMPANIONS[v.getAttribute('vehicle_type_id')].map(String).forEach(t => {
+        const same = all.filter(cb => cb.getAttribute('vehicle_type_id') === t && bOf(cb) === bOf(v));
+        if (same.some(cb => cb.checked)) return;
+        const pick = same.find(cb => !cb.disabled);
+        if (pick) pick.click();
+      });
+    });
     all.filter(cb => cb.checked && TRAILER_TRACTIVE[cb.getAttribute('vehicle_type_id')]).forEach(tr => {
       const fixed = tr.getAttribute('tractive_vehicle_id');
       if (fixed && fixed !== '0') { const f = doc.getElementById('vehicle_checkbox_' + fixed); if (f && !f.checked && !f.disabled) f.click(); return; }
