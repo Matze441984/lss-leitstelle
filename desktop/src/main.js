@@ -88,7 +88,9 @@ function inject(win) {
   let u;
   try { u = new URL(wc.getURL()); } catch (_) { return; }
   if (!u.hostname.endsWith('leitstellenspiel.de') || (u.pathname !== '/' && u.pathname !== '')) return;
-  if (script) wc.executeJavaScript(`(function(){if(window.__lstApp)return;window.__lstApp=1;\n${script}\n})();`).catch(() => {});
+  // Nach dem Login leitet das Spiel auf "/" ohne #dispo/#karte um – Fensteransicht wieder setzen, bevor das Skript startet
+  const hash = win.__key ? `if(!location.hash||location.hash==='#'){history.replaceState(null,'',location.pathname+location.search+'#${win.__key}');}` : '';
+  if (script) wc.executeJavaScript(`(function(){if(window.__lstApp)return;window.__lstApp=1;${hash}\n${script}\n})();`).catch(() => {});
   setTimeout(() => wc.executeJavaScript(`window.__lstAppApi && window.__lstAppApi.setTheme(${JSON.stringify(settings.theme)})`).catch(() => {}), 1500);
 }
 
