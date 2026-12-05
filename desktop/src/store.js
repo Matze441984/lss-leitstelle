@@ -5,8 +5,9 @@ const path = require('path');
 const { app } = require('electron');
 
 const DEFAULTS = {
-  startMode: 'ask',            // ask | zwei | einzel | gebaeude
+  startMode: 'ask',            // ask | zwei | einzel
   lastMode: 'zwei',
+  buildingsView: false,      // Gebäudeansicht: statt Karte (zwei Fenster) bzw. eigenes Fenster (ein Bildschirm)
   rememberWindows: true,
   windows: {},                 // je Fenster: bounds, displayId, maximized, fullscreen, alwaysOnTop
   zoom: 1.0,

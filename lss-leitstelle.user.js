@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         LSS Leitstellenansicht
 // @namespace    https://eihsing360.de/lss
-// @version      1.20.1
+// @version      1.20.2
 // @description  Leitstellenspiel.de als Leitstelle: zwei Fenster (#dispo + #karte), ein Bildschirm (#einzel) oder Handy (#handy), Gebäude-/Lehrgangsübersicht (#gebaeude). Einsatzhelfer mit Engpass-Warnung, KH-Betten, Fahrzeug-Benennung, Töne, zwei Designs.
 // @author       Matze
 // @match        https://www.leitstellenspiel.de/
@@ -3652,6 +3652,20 @@
   // ---------- Wartezeit: Fahrzeuge, die ungewöhnlich lange in S3/S4 hängen ----------
   const SINCE_KEY = 'lst-since';
   const sinceStore = loadJson(SINCE_KEY, {});
+  // Einsatzende unbekannt (z. B. Karte nicht geladen): einmal auf der Einsatzseite die Restzeit nachsehen
+  const missionEndTried = new Map();   // Einsatz-ID -> Zeitpunkt des letzten Versuchs
+  const missionEndPending = new Set();
+  function fetchMissionEnd(mid) {
+    const last = missionEndTried.get(mid) || 0;
+    if (Date.now() - last < 10 * 60000) return;
+    missionEndTried.set(mid, Date.now());
+    missionEndPending.add(mid);
+    fetch('/missions/' + mid, { credentials: 'same-origin' }).then(r => (r.ok ? r.text() : '')).then(html => {
+      const m = html.match(/Restzeit:?\s*(?:<[^>]*>\s*)*(\d+):(\d{2}):(\d{2})/);
+      if (m) state.missionEnds.set(String(mid), Math.round(Date.now() / 1000) + (+m[1]) * 3600 + (+m[2]) * 60 + (+m[3]));
+    }).catch(() => {}).finally(() => { missionEndPending.delete(mid); updateStuckBtn(); });
+  }
+
   function stuckVehicles() {
     const now = Date.now(), nowS = now / 1000, out = [];
     state.vehicles.forEach((v, id) => {
@@ -3661,6 +3675,12 @@
       if (mins < lim) return;
       const end = v.mission ? state.missionEnds.get(v.mission) : null;
       if (v.fms === 4 && end && end > nowS) return; // Einsatz läuft planmäßig – kein Problem
+      if (v.fms === 4 && v.mission) {
+        // Geplante Einsätze (Sicherheitswachen) dauern Stunden – kein Hängen
+        const entry = document.querySelector(`.missionSideBarEntry[mission_id="${v.mission}"]`);
+        if (entry && entry.closest('[id^="mission_list_sicherheitswache"]')) return;
+        if (!end) { fetchMissionEnd(v.mission); if (missionEndPending.has(v.mission)) return; }
+      }
       out.push({ id, v, mins: Math.round(mins) });
     });
     return out.sort((a, c) => c.mins - a.mins);

@@ -17,7 +17,6 @@ const UI = path.join(__dirname, 'ui');
 const LAYOUTS = {
   zwei: { label: 'Dispo + Karte (zwei Fenster)', windows: ['dispo', 'karte'] },
   einzel: { label: 'Ein Bildschirm', windows: ['einzel'] },
-  gebaeude: { label: 'Gebäude', windows: ['gebaeude'] },
 };
 const WIN_TITLES = { dispo: 'Dispo', karte: 'Karte', einzel: 'Leitstelle', gebaeude: 'Gebäude' };
 const PRIMARY = ['dispo', 'einzel'];
@@ -89,7 +88,7 @@ function inject(win) {
   try { u = new URL(wc.getURL()); } catch (_) { return; }
   if (!u.hostname.endsWith('leitstellenspiel.de') || (u.pathname !== '/' && u.pathname !== '')) return;
   // Nach dem Login leitet das Spiel auf "/" ohne #dispo/#karte um – Fensteransicht wieder setzen, bevor das Skript startet
-  const hash = win.__key ? `if(!location.hash||location.hash==='#'){history.replaceState(null,'',location.pathname+location.search+'#${win.__key}');}` : '';
+  const hash = win.__hash ? `if(!location.hash||location.hash==='#'){history.replaceState(null,'',location.pathname+location.search+'#${win.__hash}');}` : '';
   if (script) wc.executeJavaScript(`(function(){if(window.__lstApp)return;window.__lstApp=1;${hash}\n${script}\n})();`).catch(() => {});
   setTimeout(() => wc.executeJavaScript(`window.__lstAppApi && window.__lstAppApi.setTheme(${JSON.stringify(settings.theme)})`).catch(() => {}), 1500);
 }
@@ -111,7 +110,7 @@ function defaultBounds(key) {
   const displays = screen.getAllDisplays();
   const prim = screen.getPrimaryDisplay();
   let d = prim;
-  if (key === 'karte' && displays.length > 1) d = displays.find(x => x.id !== prim.id) || prim;
+  if ((key === 'karte' || key === 'gebaeude') && displays.length > 1) d = displays.find(x => x.id !== prim.id) || prim;
   const a = d.workArea;
   if (key === 'karte' && d === prim) return { x: a.x + Math.round(a.width / 2), y: a.y, width: Math.round(a.width / 2), height: a.height };
   if (key === 'dispo' && displays.length === 1) return { x: a.x, y: a.y, width: Math.round(a.width / 2), height: a.height };
@@ -129,14 +128,14 @@ function saveWinState(key, win) {
   store.saveSettings();
 }
 
-function createGameWindow(key) {
+function createGameWindow(key, hash = key) {
   const saved = settings.windows[key] || {};
   const bounds = settings.rememberWindows ? visibleBounds(saved, defaultBounds(key)) : defaultBounds(key);
   const win = new BrowserWindow({
     ...bounds,
     minWidth: 480, minHeight: 360,
     show: false,
-    title: `LSS Leitstelle – ${WIN_TITLES[key]}`,
+    title: `LSS Leitstelle – ${WIN_TITLES[hash]}`,
     icon: path.join(IMG, 'icon.png'),
     backgroundColor: '#0b1117',
     autoHideMenuBar: true,
@@ -151,7 +150,8 @@ function createGameWindow(key) {
       spellcheck: false,
     },
   });
-  win.__key = key;
+  win.__key = key;      // Fensterplatz (Position wird darunter gemerkt)
+  win.__hash = hash;    // angezeigte Ansicht (#dispo, #karte, #gebaeude …)
   wins[key] = win;
   const hideOnStart = startHidden;
   const wc = win.webContents;
@@ -171,7 +171,7 @@ function createGameWindow(key) {
   // Offline / Ladefehler: eigene Seite mit automatischem Neuversuch statt weißer Fläche
   wc.on('did-fail-load', (e, code, desc, url, isMain) => {
     if (!isMain || code === -3) return; // -3 = abgebrochen (normale Navigation)
-    win.loadFile(path.join(UI, 'offline.html'), { query: { u: url && url.startsWith('http') ? url : GAME + '#' + key, e: desc } });
+    win.loadFile(path.join(UI, 'offline.html'), { query: { u: url && url.startsWith('http') ? url : GAME + '#' + win.__hash, e: desc } });
   });
   // Absturzschutz
   let hangTimer = null;
@@ -212,6 +212,7 @@ function createGameWindow(key) {
     if (k === 'F1') { e.preventDefault(); focusWin(wins.dispo || wins.einzel); }
     else if (k === 'F2') { e.preventDefault(); focusWin(wins.karte || wins.einzel); }
     else if (k === 'F3') { e.preventDefault(); nextMission(); }
+    else if (k === 'F4') { e.preventDefault(); toggleBuildings(!settings.buildingsView); }
     else if (k === 'F5') { e.preventDefault(); input.control ? reloadScriptAndWindows() : wc.reload(); }
     else if (k === 'F11') { e.preventDefault(); win.setFullScreen(!win.isFullScreen()); }
     else if (input.control && k.toLowerCase() === 'm') { e.preventDefault(); toggleMute(); }
@@ -226,12 +227,14 @@ function createGameWindow(key) {
   ['resize', 'move', 'maximize', 'unmaximize', 'enter-full-screen', 'leave-full-screen'].forEach(ev => win.on(ev, queueSave));
   win.on('close', e => {
     saveWinState(key, win);
+    // Eigenes Gebäude-Fenster (Ein-Bildschirm-Ansicht): X schließt es wirklich
+    if (key === 'gebaeude' && !quitting) { settings.buildingsView = false; store.saveSettings(); buildTray(); return; }
     if (!quitting && settings.closeToTray) { e.preventDefault(); win.hide(); }
   });
   win.on('closed', () => { if (wins[key] === win) delete wins[key]; if (!quitting && !Object.keys(wins).length && !settings.closeToTray) app.quit(); });
   win.on('focus', () => { if (settings.notify.flash) win.flashFrame(false); });
 
-  win.loadURL(GAME + '#' + key);
+  win.loadURL(GAME + '#' + hash);
   return win;
 }
 
@@ -258,13 +261,50 @@ function nextMission() {
   w.webContents.executeJavaScript('window.__lstAppApi && window.__lstAppApi.nextMission()').catch(() => {});
 }
 
+// Fenster je Ansicht: bei "Dispo + Karte" wird das Kartenfenster zur Gebäudeansicht,
+// bei "Ein Bildschirm" öffnet die Gebäudeansicht ein eigenes Fenster
+function layoutWindows(mode) {
+  const list = LAYOUTS[mode].windows.map(k => [k, k]);
+  if (settings.buildingsView) {
+    if (mode === 'zwei') list[1] = ['karte', 'gebaeude'];
+    else list.push(['gebaeude', 'gebaeude']);
+  }
+  return list;
+}
+
 function openLayout(mode) {
+  if (mode === 'gebaeude') { mode = 'zwei'; settings.buildingsView = true; }   // alte Einstellung
   if (!LAYOUTS[mode]) mode = 'zwei';
   layout = mode;
   settings.lastMode = mode;
   store.saveSettings();
-  Object.keys(wins).forEach(k => { if (!LAYOUTS[mode].windows.includes(k)) { const w = wins[k]; delete wins[k]; w.destroy(); } });
-  LAYOUTS[mode].windows.forEach(k => { if (!wins[k]) createGameWindow(k); else if (!startHidden) focusWin(wins[k]); });
+  const want = layoutWindows(mode);
+  Object.keys(wins).forEach(k => { if (!want.some(([key]) => key === k)) { const w = wins[k]; delete wins[k]; w.destroy(); } });
+  want.forEach(([k, hash]) => {
+    if (!wins[k]) createGameWindow(k, hash);
+    else { setWinHash(wins[k], hash); if (!startHidden) focusWin(wins[k]); }
+  });
+  buildTray();
+}
+
+function setWinHash(win, hash) {
+  if (!win || win.isDestroyed() || win.__hash === hash) return;
+  win.__hash = hash;
+  win.setTitle(`LSS Leitstelle – ${WIN_TITLES[hash]}`);
+  win.webContents.executeJavaScript(`location.hash=${JSON.stringify('#' + hash)}`).catch(() => {});
+}
+
+function toggleBuildings(on) {
+  settings.buildingsView = !!on;
+  store.saveSettings();
+  if (layout === 'zwei') {
+    setWinHash(wins.karte, on ? 'gebaeude' : 'karte');
+    focusWin(wins.karte);
+  } else if (on) {
+    if (!wins.gebaeude) createGameWindow('gebaeude', 'gebaeude'); else focusWin(wins.gebaeude);
+  } else if (wins.gebaeude) {
+    const w = wins.gebaeude; delete wins.gebaeude; saveWinState('gebaeude', w); w.destroy();
+  }
   buildTray();
 }
 
@@ -407,6 +447,7 @@ function menuTemplate() {
     { label: 'Nächster offener Einsatz (F3)', click: nextMission },
     { type: 'separator' },
     ...Object.entries(LAYOUTS).map(([k, l]) => ({ label: l.label, type: 'radio', checked: layout === k, click: () => openLayout(k) })),
+    { label: layout === 'einzel' ? 'Gebäude in eigenem Fenster (F4)' : 'Gebäude statt Karte (F4)', type: 'checkbox', checked: !!settings.buildingsView, click: m => toggleBuildings(m.checked) },
     { type: 'separator' },
     { label: 'Ton aus (Strg+M)', type: 'checkbox', checked: settings.muted, click: toggleMute },
     { label: 'Benachrichtigungen', type: 'checkbox', checked: settings.notify.enabled, click: m => { settings.notify.enabled = m.checked; store.saveSettings(); broadcastSettings(); } },
