@@ -1,0 +1,27 @@
+:root { color-scheme: dark; --bg:#0d141c; --panel:#131d27; --line:#1f2d3a; --text:#cfd8dc; --muted:#78909c; --accent:#ffb300; --red:#e53935; --green:#43a047; }
+* { box-sizing: border-box; }
+body { margin:0; background:var(--bg); color:var(--text); font:14px "Segoe UI", Arial, sans-serif; }
+header { padding:14px 20px; border-bottom:2px solid var(--line); display:flex; align-items:center; gap:12px; }
+header h1 { margin:0; font-size:18px; font-weight:600; color:#fff; }
+header .sub { color:var(--muted); font-size:12px; }
+main { padding:16px 20px 30px; }
+section { background:var(--panel); border:1px solid var(--line); border-radius:8px; padding:12px 16px; margin-bottom:14px; }
+section h2 { margin:0 0 10px; font-size:13px; text-transform:uppercase; letter-spacing:.06em; color:var(--accent); }
+.row { display:flex; align-items:center; gap:10px; margin:7px 0; flex-wrap:wrap; }
+.row label { flex:1 1 220px; }
+.hint { color:var(--muted); font-size:12px; }
+input[type=checkbox] { width:16px; height:16px; accent-color:var(--accent); vertical-align:middle; margin-right:6px; }
+input[type=range] { flex:0 0 220px; accent-color:var(--accent); }
+select, input[type=text], input[type=time], textarea { background:#0b1117; color:var(--text); border:1px solid var(--line); border-radius:5px; padding:6px 8px; font:inherit; }
+button { background:#1f2d3a; color:#fff; border:1px solid #2c3e50; border-radius:5px; padding:7px 14px; font:inherit; cursor:pointer; }
+button:hover { border-color:var(--accent); }
+button.primary { background:var(--accent); color:#111; border-color:var(--accent); font-weight:600; }
+button.danger { border-color:#7f2a28; }
+.val { width:44px; text-align:right; color:var(--muted); }
+table { border-collapse:collapse; width:100%; }
+th, td { text-align:left; padding:6px 8px; border-bottom:1px solid var(--line); }
+th { color:var(--muted); font-weight:600; font-size:12px; }
+td.num, th.num { text-align:right; font-variant-numeric:tabular-nums; }
+kbd { background:#0b1117; border:1px solid var(--line); border-bottom-width:2px; border-radius:4px; padding:1px 6px; font:12px Consolas, monospace; }
+.tag { display:inline-block; padding:1px 8px; border-radius:10px; background:#1f2d3a; font-size:12px; }
+.tag.on { background:var(--green); color:#fff; }

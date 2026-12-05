@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         LSS Leitstellenansicht
 // @namespace    https://eihsing360.de/lss
-// @version      1.19.1
+// @version      1.20.0
 // @description  Leitstellenspiel.de als Leitstelle: zwei Fenster (#dispo + #karte), ein Bildschirm (#einzel) oder Handy (#handy), Gebäude-/Lehrgangsübersicht (#gebaeude). Einsatzhelfer mit Engpass-Warnung, KH-Betten, Fahrzeug-Benennung, Töne, zwei Designs.
 // @author       Matze
 // @match        https://www.leitstellenspiel.de/
@@ -957,6 +957,25 @@
     set('funk', s5);
   }
 
+  // Befehle der PC-App (Tastenkürzel, Klick auf Benachrichtigung, Einstellungen)
+  window.__lstAppApi = {
+    openMission(id) { if (id && typeof window.lightboxOpen === 'function') window.lightboxOpen('/missions/' + id); },
+    closeLightbox,
+    nextMission() {
+      const sm = new Set(state.sprech.values());
+      const entries = [...document.querySelectorAll('#mission_list .missionSideBarEntry')]
+        .filter(e => !e.classList.contains('lst-hidden-done') && needsAction(e, e.getAttribute('mission_id'), sm));
+      const e = entries[0] || document.querySelector('#mission_list .missionSideBarEntry');
+      const id = e && e.getAttribute('mission_id');
+      if (id) this.openMission(id);
+    },
+    setTheme(name) {
+      if (!['klassisch', 'leitstelle'].includes(name)) return;
+      state.theme = name; safeSet(KEYS.theme, name); applyTheme();
+    },
+    mode: () => state.mode,
+  };
+
   function applyTheme() {
     const b = document.body;
     // Design nur im Leitstellenmodus – die Normalansicht bleibt unverändert
@@ -1179,8 +1198,10 @@
     ktp: [[440, 0, .18]],
     wecker: [[784, 0, .12], [988, .16, .12], [1175, .32, .2]],
   };
+  // PC-App (Electron): Lautstärke, Nachtruhe und Windows-Benachrichtigungen kommen von dort
+  const APP = (window.lssApp && typeof window.lssApp.notify === 'function') ? window.lssApp : null;
   function playTone(kind) {
-    const vol = CFG.soundLevels[state.soundIdx] || 0;
+    const vol = (CFG.soundLevels[state.soundIdx] || 0) * (APP ? APP.volume(kind) : 1);
     if (!vol || !TONES[kind]) return;
     const now = Date.now();
     if (lastTone[kind] && now - lastTone[kind] < 1500) return;
@@ -1203,7 +1224,12 @@
     });
   }
   // Ton nur aus dem Hauptfenster (Dispo bzw. 1 Bildschirm), sonst doppelt bei zwei Fenstern
-  function notify(kind) { if (PRIMARY_MODES.includes(state.mode)) playTone(kind); }
+  function notify(kind, detail) {
+    if (!PRIMARY_MODES.includes(state.mode)) return;
+    playTone(kind);
+    if (APP) { try { APP.notify(kind, detail || {}); } catch (_) { /* egal */ } }
+  }
+  function appStat(name) { if (APP && PRIMARY_MODES.includes(state.mode)) { try { APP.stat(name); } catch (_) { /* egal */ } } }
 
   // ===========================================================================
   // Alarmfenster (Lightbox)
@@ -2198,7 +2224,10 @@
           if (v && (fms === 1 || fms === 2)) { v.mission = null; if (queue[vid]) setTimeout(() => runQueued(String(vid)), 1500); }
           if (v && msg.mission_id > 0 && (fms === 3 || fms === 4)) v.mission = String(msg.mission_id);
           if (msg.mission_id > 0 && (fms === 3 || fms === 4) && queue[vid] && queue[vid].mid === String(msg.mission_id)) { delete queue[vid]; saveQueue(); updateQueueBtn(); }
-          if (fms === 5 && before !== 5) notify('sprechwunsch');
+          if (fms === 5 && before !== 5) {
+            notify('sprechwunsch', { title: 'Sprechwunsch', body: (v && v.caption) || msg.caption || 'Fahrzeug', missionId: msg.mission_id > 0 ? String(msg.mission_id) : null, vehicleId: vid });
+            appStat('sprech');
+          }
           // Sprechwunsch je Einsatz merken (für die Sortierung der Einsatzliste)
           if (fms === 5 && msg.mission_id > 0) state.sprech.set(vid, String(msg.mission_id));
           else if (fms === 5) scheduleVehicleReload();
@@ -2310,6 +2339,10 @@
     const countsEl = document.getElementById('lst-counts');
     if (countsEl.__lstHtml !== countsHtml) { countsEl.innerHTML = countsHtml; countsEl.__lstHtml = countsHtml; } // nicht unnötig neu zeichnen (sonst gehen Klicks verloren)
     updateTabBadges(missions, s5);
+    if (APP && PRIMARY_MODES.includes(state.mode)) {
+      const nf = (missions.find(m => m.label === 'Notfall') || {}).n || 0;
+      if (renderCounts.__app !== nf + '|' + s5) { renderCounts.__app = nf + '|' + s5; try { APP.counts({ notfall: nf, sprech: s5 }); } catch (_) { /* egal */ } }
+    }
 
     const free = FREE_COUNTERS.map(c => {
       let total = 0, avail = 0;
@@ -3208,11 +3241,24 @@
     entry.classList.toggle('lst-soon', soon);
     if (soon && !wokenUp.has(id)) {
       wokenUp.add(id);
-      if (listReady) notify('wecker');
+      if (listReady) notify('wecker', { title: 'Geplanter Einsatz beginnt gleich', body: missionCaption(id), missionId: id });
     }
   }
 
+  function missionCaption(id) {
+    const c = document.getElementById('mission_caption_' + id);
+    return c ? c.textContent.replace(/\s+/g, ' ').replace(/,\s*$/, '').trim() : 'Einsatz ' + id;
+  }
+  // Eigene Einsätze, die aus der Liste verschwinden = abgeschlossen (für die Tageszusammenfassung der PC-App)
+  let ownOpen = new Set();
+  function trackDone() {
+    const now = new Set([...document.querySelectorAll('#mission_list .missionSideBarEntry')].map(e => e.getAttribute('mission_id')).filter(Boolean));
+    if (listReady) ownOpen.forEach(id => { if (!now.has(id)) appStat('done'); });
+    ownOpen = now;
+  }
+
   function sweepMissionList() {
+    trackDone();
     const sprechMissions = new Set(state.sprech.values());
     buildMissionIndex();
     if (enrouteOpen.size) {
@@ -3236,7 +3282,8 @@
       setTimeout(() => entry.classList.remove('lst-new'), CFG.newMissionFlashMs);
       const list = entry.closest('[id^="mission_list"]');
       const kind = list && LIST_SOUND[list.id];
-      if (kind) notify(kind);
+      if (kind) notify(kind, { title: kind === 'notfall' ? 'Neuer Einsatz' : (kind === 'ktp' ? 'Neuer Krankentransport' : 'Neuer Verbandseinsatz'), body: missionCaption(id), missionId: id });
+      if (list && list.id === 'mission_list') appStat('new');
     });
     updateOpenFilterBar();
   }
@@ -3890,10 +3937,21 @@
       });
     });
     // Was vorher lief und jetzt fertig ist (Zeit abgelaufen oder aus der Liste verschwunden)
+    const doneBefore = new Set(Object.keys(remind.done));
     Object.entries(remind.items).forEach(([k, it]) => {
       if ((!current[k] || it.end <= now) && !remind.done[k]) remind.done[k] = Object.assign({}, it, { at: now });
     });
     Object.entries(current).forEach(([k, it]) => { if (it.end <= now && !remind.done[k]) remind.done[k] = Object.assign({}, it, { at: now }); });
+    Object.entries(remind.done).forEach(([k, it]) => {
+      if (doneBefore.has(k) || !APP || !PRIMARY_MODES.includes(state.mode)) return;
+      const isEdu = it.kind === 'schooling';
+      try {
+        APP.notify(isEdu ? 'lehrgang' : 'erweiterung', {
+          title: isEdu ? 'Lehrgang fertig' : 'Erweiterung fertig',
+          body: (isEdu ? it.what.replace(/^Lehrgang (\w+)$/, (m, key) => 'Lehrgang ' + eduName(key)) : it.what) + ' – ' + it.where,
+        });
+      } catch (_) { /* egal */ }
+    });
     remind.items = Object.fromEntries(Object.entries(current).filter(([, it]) => it.end > now));
     safeSet(REMIND_KEY, JSON.stringify(remind));
     updateRemindBtn();

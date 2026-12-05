@@ -1,0 +1,56 @@
+{
+  "name": "lss-leitstelle-desktop",
+  "productName": "LSS Leitstelle",
+  "version": "1.0.0",
+  "description": "PC-App für Leitstellenspiel.de mit eingebauter Leitstellenansicht",
+  "author": "Matze <technik@eihsing360.de>",
+  "license": "MIT",
+  "private": true,
+  "main": "src/main.js",
+  "scripts": {
+    "copy-script": "node -e \"require('fs').mkdirSync('assets',{recursive:true});require('fs').copyFileSync('../lss-leitstelle.user.js','assets/lss-leitstelle.user.js')\"",
+    "start": "npm run copy-script && electron .",
+    "dist": "npm run copy-script && electron-builder --win --publish never"
+  },
+  "dependencies": {
+    "electron-updater": "^6.8.11"
+  },
+  "devDependencies": {
+    "electron": "^45.6.1",
+    "electron-builder": "^26.18.0"
+  },
+  "build": {
+    "appId": "de.eihsing360.lssleitstelle",
+    "productName": "LSS Leitstelle",
+    "copyright": "Matze / Eihsing360",
+    "directories": {
+      "output": "dist",
+      "buildResources": "build"
+    },
+    "files": [
+      "src/**/*",
+      "assets/**/*",
+      "package.json"
+    ],
+    "win": {
+      "target": [
+        "nsis"
+      ],
+      "icon": "build/icon.png",
+      "artifactName": "LSS-Leitstelle-Setup-${version}.${ext}"
+    },
+    "nsis": {
+      "oneClick": true,
+      "perMachine": false,
+      "createDesktopShortcut": true,
+      "createStartMenuShortcut": true,
+      "shortcutName": "LSS Leitstelle"
+    },
+    "publish": [
+      {
+        "provider": "generic",
+        "url": "https://github.com/Matze441984/lss-leitstelle/releases/download/desktop-latest"
+      }
+    ]
+  }
+}

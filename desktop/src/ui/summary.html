@@ -1,0 +1,27 @@
+<!DOCTYPE html>
+<html lang="de"><head><meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; style-src 'self' 'unsafe-inline'">
+<title>Tageszusammenfassung</title><link rel="stylesheet" href="ui.css">
+<style>
+  .tiles { display:grid; grid-template-columns:repeat(4, 1fr); gap:10px; margin-bottom:14px; }
+  .tile { background:var(--panel); border:1px solid var(--line); border-radius:8px; padding:12px; }
+  .tile b { display:block; font-size:26px; color:#fff; font-variant-numeric:tabular-nums; }
+  .tile span { color:var(--muted); font-size:12px; }
+</style></head>
+<body>
+<header><h1>Tageszusammenfassung</h1><span class="sub" id="sub"></span><span style="flex:1"></span><button id="refresh">Aktualisieren</button></header>
+<main>
+  <div class="tiles">
+    <div class="tile"><b id="tEarned">–</b><span>Credits heute verdient</span></div>
+    <div class="tile"><b id="tNew">0</b><span>neue eigene Einsätze</span></div>
+    <div class="tile"><b id="tDone">0</b><span>abgeschlossen</span></div>
+    <div class="tile"><b id="tSprech">0</b><span>Sprechwünsche</span></div>
+  </div>
+  <section>
+    <h2>Letzte 14 Tage</h2>
+    <table><thead><tr><th>Tag</th><th class="num">Credits verdient</th><th class="num">Neue Einsätze</th><th class="num">Abgeschlossen</th><th class="num">Sprechwünsche</th></tr></thead><tbody id="rows"></tbody></table>
+  </section>
+  <p class="hint">Gezählt wird, solange die App läuft (Dispo- bzw. Ein-Bildschirm-Fenster). Credits werden alle 5 Minuten abgefragt.</p>
+</main>
+<script src="summary.js"></script>
+</body></html>

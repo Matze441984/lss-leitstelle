@@ -1,0 +1,75 @@
+name: PC-App bauen
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'desktop/**'
+      - '.github/workflows/desktop.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 'lts/*'
+          cache: npm
+          cache-dependency-path: desktop/package-lock.json
+
+      - name: Abhängigkeiten
+        working-directory: desktop
+        run: npm ci
+
+      - name: Version setzen
+        working-directory: desktop
+        shell: bash
+        run: npm version --no-git-tag-version "1.0.${{ github.run_number }}"
+
+      - name: Installationsprogramm bauen
+        working-directory: desktop
+        shell: bash
+        run: |
+          set -o pipefail
+          npm run dist 2>&1 | tee "$RUNNER_TEMP/build.log"
+
+      - name: Fehler als Hinweis ausgeben
+        if: failure()
+        shell: bash
+        run: |
+          [ -f "$RUNNER_TEMP/build.log" ] && tail -40 "$RUNNER_TEMP/build.log" > err.txt || echo "kein Log" > err.txt
+          msg=$(sed ':a;N;$!ba;s/%/%25/g;s/\r/%0D/g;s/\n/%0A/g' err.txt)
+          echo "::error title=Build-Fehler::$msg"
+
+      - name: Release dieser Version
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: desktop-1.0.${{ github.run_number }}
+          name: LSS Leitstelle PC-App 1.0.${{ github.run_number }}
+          make_latest: false
+          body: |
+            PC-App (Windows) für Leitstellenspiel.de mit eingebauter Leitstellenansicht.
+            Installieren: `LSS-Leitstelle-Setup-….exe` herunterladen und starten.
+            Bei „Der Computer wurde durch Windows geschützt“: „Weitere Informationen“ → „Trotzdem ausführen“.
+            Updates installiert die App danach selbst.
+          files: desktop/dist/LSS-Leitstelle-Setup-*.exe
+
+      - name: Update-Kanal (desktop-latest) aktualisieren
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: desktop-latest
+          name: LSS Leitstelle PC-App – aktuelle Version
+          make_latest: false
+          body: |
+            Immer die neueste PC-App. Von hier holt sich die installierte App ihre Updates.
+            Aktuell: 1.0.${{ github.run_number }}
+          files: |
+            desktop/dist/LSS-Leitstelle-Setup-*.exe
+            desktop/dist/LSS-Leitstelle-Setup-*.exe.blockmap
+            desktop/dist/latest.yml

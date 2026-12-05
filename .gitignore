@@ -5,3 +5,6 @@ android/local.properties
 *.jks
 *.keystore
 .idea/
+desktop/node_modules/
+desktop/dist/
+desktop/assets/

@@ -1,0 +1,75 @@
+<!DOCTYPE html>
+<html lang="de"><head><meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; style-src 'self' 'unsafe-inline'">
+<title>Einstellungen</title><link rel="stylesheet" href="ui.css"></head>
+<body>
+<header><h1>Einstellungen</h1><span class="sub" id="ver"></span></header>
+<main>
+  <section>
+    <h2>Start &amp; Fenster</h2>
+    <div class="row"><label>Ansicht beim Start</label>
+      <select data-k="startMode"><option value="ask">Jedes Mal fragen</option></select></div>
+    <div class="row"><label>Jetzt umschalten auf</label><span id="switchBtns"></span></div>
+    <div class="row"><label><input type="checkbox" data-k="rememberWindows">Fensterposition, Größe und Vollbild merken</label>
+      <button id="resetWin">Fenster zurücksetzen</button></div>
+    <div class="row"><label>Immer im Vordergrund</label><span id="aot"></span></div>
+    <div class="row"><label><input type="checkbox" data-k="closeToTray">Schließen (X) blendet nur aus – App läuft im Infobereich weiter</label></div>
+    <div class="row"><label><input type="checkbox" data-k="autostart">Mit Windows starten</label>
+      <label><input type="checkbox" data-k="autostartHidden">… dabei unsichtbar starten</label></div>
+    <div class="row"><label><input type="checkbox" data-k="globalHotkey">Strg+Umschalt+L holt die App von überall nach vorn</label></div>
+  </section>
+
+  <section>
+    <h2>Darstellung</h2>
+    <div class="row"><label>Design</label>
+      <select data-k="theme"><option value="leitstelle">Leitstelle (dunkel)</option><option value="klassisch">Klassisch (hell)</option></select></div>
+    <div class="row"><label>Schriftgröße</label><span class="hint">je Fenster mit <kbd>Strg</kbd>+<kbd>+</kbd> / <kbd>Strg</kbd>+<kbd>-</kbd>, zurück mit <kbd>Strg</kbd>+<kbd>0</kbd> – wird gemerkt</span></div>
+  </section>
+
+  <section>
+    <h2>Ton</h2>
+    <div class="row"><label><input type="checkbox" data-k="muted">Ton aus</label><span class="hint"><kbd>Strg</kbd>+<kbd>M</kbd></span></div>
+    <div id="vol"></div>
+    <p class="hint">Der 🔔/🔈-Knopf in der Leiste des Spiels gilt zusätzlich.</p>
+  </section>
+
+  <section>
+    <h2>Benachrichtigungen</h2>
+    <div class="row"><label><input type="checkbox" data-k="notify.enabled">Windows-Benachrichtigungen anzeigen</label></div>
+    <div id="notif"></div>
+    <div class="row"><label><input type="checkbox" data-k="notify.flash">Taskleiste blinken lassen (Einsatz, Sprechwunsch)</label></div>
+    <p class="hint">Klick auf eine Meldung öffnet den Einsatz.</p>
+  </section>
+
+  <section>
+    <h2>Nachtruhe</h2>
+    <div class="row"><label><input type="checkbox" data-k="quiet.enabled">Nachtruhe aktiv</label>
+      von <input type="time" data-k="quiet.from"> bis <input type="time" data-k="quiet.to"></div>
+    <div class="row"><label><input type="checkbox" data-k="quiet.muteSound">Töne aus</label>
+      <label><input type="checkbox" data-k="quiet.muteNotify">Benachrichtigungen aus</label></div>
+  </section>
+
+  <section>
+    <h2>Accounts</h2>
+    <table id="acc"></table>
+    <div class="row"><input type="text" id="accName" placeholder="Name, z. B. Zweitaccount" maxlength="40"><button id="accAdd">Account anlegen</button></div>
+    <p class="hint">Jeder Account hat eine eigene Anmeldung, eigene Notizen und eine eigene Statistik.</p>
+  </section>
+
+  <section>
+    <h2>Tastenkürzel (im App-Fenster)</h2>
+    <table>
+      <tr><td><kbd>F1</kbd></td><td>Dispo bzw. Leitstelle nach vorn</td><td><kbd>F2</kbd></td><td>Karte nach vorn</td></tr>
+      <tr><td><kbd>F3</kbd></td><td>Nächsten offenen Einsatz öffnen</td><td><kbd>Esc</kbd></td><td>Einsatzfenster schließen</td></tr>
+      <tr><td><kbd>F5</kbd></td><td>Fenster neu laden</td><td><kbd>Strg</kbd>+<kbd>F5</kbd></td><td>Skript neu holen, alles neu laden</td></tr>
+      <tr><td><kbd>F11</kbd></td><td>Vollbild</td><td><kbd>Strg</kbd>+<kbd>,</kbd></td><td>Einstellungen</td></tr>
+    </table>
+  </section>
+
+  <section id="upd" hidden>
+    <h2>Update</h2>
+    <div class="row"><label>Eine neue App-Version ist heruntergeladen.</label><button class="primary" id="updBtn">Jetzt neu starten</button></div>
+  </section>
+</main>
+<script src="settings.js"></script>
+</body></html>

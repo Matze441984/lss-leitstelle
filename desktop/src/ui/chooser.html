@@ -1,0 +1,23 @@
+<!DOCTYPE html>
+<html lang="de"><head><meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; style-src 'self' 'unsafe-inline'">
+<title>Ansicht wählen</title><link rel="stylesheet" href="ui.css">
+<style>
+  .choices { display:grid; gap:10px; }
+  .choices button { text-align:left; padding:14px 16px; font-size:15px; display:flex; gap:12px; align-items:center; }
+  .choices button span { font-size:24px; }
+  .choices button small { display:block; color:var(--muted); font-size:12px; }
+</style></head>
+<body>
+<header><h1>LSS Leitstelle</h1><span class="sub">Welche Ansicht soll starten?</span></header>
+<main>
+  <div class="choices">
+    <button data-mode="zwei"><span>🖥️🖥️</span><div>Dispo + Karte<small>Zwei Fenster, z. B. auf zwei Monitoren</small></div></button>
+    <button data-mode="einzel"><span>🖥️</span><div>Ein Bildschirm<small>Einsätze, Karte und Funk in einem Fenster</small></div></button>
+    <button data-mode="gebaeude"><span>🏢</span><div>Gebäude<small>Wachen, Personal, Lehrgänge und Ausbau</small></div></button>
+  </div>
+  <p class="row"><label><input type="checkbox" id="remember">Auswahl merken und künftig direkt starten</label></p>
+  <p class="hint">Änderbar unter Einstellungen (Strg+,) oder über das Symbol neben der Uhr.</p>
+</main>
+<script src="chooser.js"></script>
+</body></html>

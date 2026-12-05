@@ -1,0 +1,25 @@
+<!DOCTYPE html>
+<html lang="de"><head><meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; style-src 'self' 'unsafe-inline'">
+<title>Notizen</title><link rel="stylesheet" href="ui.css">
+<style>
+  .wrap { display:grid; grid-template-columns:280px 1fr; height:calc(100vh - 58px); }
+  .list { border-right:1px solid var(--line); overflow:auto; }
+  .list input { width:calc(100% - 16px); margin:8px; }
+  .item { padding:7px 12px; cursor:pointer; border-bottom:1px solid #16212b; display:flex; justify-content:space-between; gap:6px; }
+  .item:hover { background:#16212b; } .item.on { background:#1f2d3a; color:#fff; }
+  .item .dot { color:var(--accent); }
+  .ed { display:flex; flex-direction:column; padding:14px 16px; gap:8px; }
+  .ed textarea { flex:1; resize:none; font:14px/1.5 "Segoe UI", Arial, sans-serif; }
+  .ed h2 { margin:0; font-size:16px; color:#fff; }
+</style></head>
+<body>
+<header><h1>Notizen zu Wachen</h1><span class="sub" id="sub"></span></header>
+<div class="wrap">
+  <div class="list"><input type="text" id="q" placeholder="Wache suchen …"><label class="row" style="margin:0 10px"><input type="checkbox" id="onlyNotes">nur mit Notiz</label><div id="items"></div></div>
+  <div class="ed"><h2 id="title">Wache wählen</h2><div class="hint" id="meta"></div>
+    <textarea id="text" placeholder="z. B. Räumen-Leute fehlen noch, MLW 5 nach Lehrgang besetzen …" disabled></textarea>
+    <div class="hint" id="saved"></div></div>
+</div>
+<script src="notes.js"></script>
+</body></html>
