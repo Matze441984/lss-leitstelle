@@ -389,7 +389,20 @@ function buildTray() {
     tray = new Tray(icon('tray.png'));
     tray.on('click', () => showAll());
   }
-  const menu = Menu.buildFromTemplate([
+  tray.setContextMenu(Menu.buildFromTemplate(menuTemplate()));
+  updateTrayTip();
+}
+
+ipcMain.on('page:menu', (e, x, y) => {
+  const w = BrowserWindow.fromWebContents(e.sender);
+  if (!w) return;
+  const z = e.sender.getZoomFactor() || 1;
+  Menu.buildFromTemplate(menuTemplate()).popup({ window: w, x: Math.round(x * z), y: Math.round(y * z) });
+});
+
+function menuTemplate() {
+  return [
+    { label: 'Einstellungen … (Strg+,)', click: () => openUi('settings') },
     { label: 'Anzeigen', click: showAll },
     { label: 'Nächster offener Einsatz (F3)', click: nextMission },
     { type: 'separator' },
@@ -397,19 +410,17 @@ function buildTray() {
     { type: 'separator' },
     { label: 'Ton aus (Strg+M)', type: 'checkbox', checked: settings.muted, click: toggleMute },
     { label: 'Benachrichtigungen', type: 'checkbox', checked: settings.notify.enabled, click: m => { settings.notify.enabled = m.checked; store.saveSettings(); broadcastSettings(); } },
+    { label: 'Design', submenu: [['leitstelle', 'Leitstelle (dunkel)'], ['klassisch', 'Klassisch (hell)']].map(([k, l]) => ({ label: l, type: 'radio', checked: settings.theme === k, click: () => { settings.theme = k; store.saveSettings(); applySettings({ themeChanged: true }); } })) },
     { type: 'separator' },
     { label: 'Tageszusammenfassung …', click: () => openUi('summary') },
     { label: 'Notizen zu Wachen …', click: () => openUi('notes') },
-    { label: 'Einstellungen … (Strg+,)', click: () => openUi('settings') },
     { label: 'Account', submenu: settings.accounts.map(a => ({ label: a.name, type: 'radio', checked: a.id === settings.account, click: () => switchAccount(a.id) })) },
     { type: 'separator' },
     { label: `Skript ${scriptVersion()} – neu laden (Strg+F5)`, click: reloadScriptAndWindows },
     ...(updateReady ? [{ label: 'Update installieren (Neustart)', click: () => { quitting = true; require('electron-updater').autoUpdater.quitAndInstall(); } }] : []),
     { label: `App-Version ${app.getVersion()}`, enabled: false },
     { label: 'Beenden', click: () => { quitting = true; app.quit(); } },
-  ]);
-  tray.setContextMenu(menu);
-  updateTrayTip();
+  ];
 }
 
 // ---------------------------------------------------------------------------

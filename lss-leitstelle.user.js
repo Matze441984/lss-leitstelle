@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         LSS Leitstellenansicht
 // @namespace    https://eihsing360.de/lss
-// @version      1.20.0
+// @version      1.20.1
 // @description  Leitstellenspiel.de als Leitstelle: zwei Fenster (#dispo + #karte), ein Bildschirm (#einzel) oder Handy (#handy), Gebäude-/Lehrgangsübersicht (#gebaeude). Einsatzhelfer mit Engpass-Warnung, KH-Betten, Fahrzeug-Benennung, Töne, zwei Designs.
 // @author       Matze
 // @match        https://www.leitstellenspiel.de/
@@ -20,6 +20,9 @@
   // ===========================================================================
   // Konfiguration
   // ===========================================================================
+  // PC-App (Electron): Lautstärke, Nachtruhe und Windows-Benachrichtigungen kommen von dort
+  const APP = (window.lssApp && typeof window.lssApp.notify === 'function') ? window.lssApp : null;
+
   const CFG = {
     barHeight: 38,                 // Höhe der Kopfzeile (px)
     statusBarHeight: 46,           // Höhe der FMS-Statusleiste im Kartenmodus (px)
@@ -275,7 +278,15 @@
 
   /* ---------- Kopfzeile ---------- */
   #lst-bar { position:fixed; top:0; left:0; right:0; height:var(--lst-bar); z-index:10050; display:flex; align-items:center;
-             gap:14px; padding:0 12px; font:600 13px/1 "Segoe UI", Arial, sans-serif; box-sizing:border-box; white-space:nowrap; }
+             gap:14px; padding:0 12px; font:600 13px/1 "Segoe UI", Arial, sans-serif; box-sizing:border-box; white-space:nowrap;
+             overflow-x:auto; overflow-y:hidden; scrollbar-width:none; }
+  #lst-bar::-webkit-scrollbar { display:none; }
+  #lst-bar > * { flex-shrink:0; }
+  #lst-counts { flex-shrink:1 !important; min-width:0; overflow:hidden; }
+  /* In der PC-App steuert die App Fenster und Design – diese Knöpfe sind dort überflüssig */
+  body.lst-in-app #lst-open-other, body.lst-in-app #lst-theme-btn, body.lst-in-app #lst-bar [data-lst-mode] { display:none !important; }
+  body.lst-in-app #lst-btn-app { display:inline-block !important; }
+  #lst-btn-app { background:#ffb300 !important; color:#111 !important; border-color:#ffb300 !important; }
   #lst-bar .lst-clock { font-variant-numeric:tabular-nums; font-size:20px; letter-spacing:1px; }
   #lst-bar .lst-date { opacity:.75; font-weight:400; }
   #lst-bar .lst-title { text-transform:uppercase; letter-spacing:2px; }
@@ -801,6 +812,7 @@
     <button type="button" id="lst-btn-build" title="Neues Gebäude bauen (Bau-Fenster des Spiels über der Karte)" data-long="🏗 Bauen" data-short="🏗">🏗 Bauen</button>
     <button type="button" id="lst-open-other" title="Zweites Fenster mit der anderen Ansicht öffnen">2. Fenster</button>
     <button type="button" id="lst-theme-btn" title="Design umschalten"></button>
+    <button type="button" id="lst-btn-app" style="display:none" title="App-Menü: Einstellungen, Ansicht, Ton, Zusammenfassung, Notizen, Account" data-long="⚙️ App" data-short="⚙️">⚙️ App</button>
     <span class="lst-sep"></span>
     <button type="button" data-lst-mode="dispo" title="Einsatzliste, Alarmierung, Funk">Dispo</button>
     <button type="button" data-lst-mode="karte" title="Lagebild mit Statusleiste">Karte</button>
@@ -865,6 +877,7 @@
     if (!state.mode) namesBox.classList.remove('lst-open');
     if (state.mode) document.title = `LSS – ${MODE_TITLES[state.mode]}`;
     if (state.mode === 'gebaeude') openBuildingsView();
+    b.classList.toggle('lst-in-app', !!APP);
     if (state.mode === 'handy') { ensureViewport(); setHtab(state.htab, true); }
     else HTABS.forEach(t => b.classList.remove('lst-htab-' + t.id));
     applyTheme();
@@ -986,9 +999,11 @@
     document.querySelectorAll('#lightbox_box iframe').forEach(setupIframe);
   }
 
-  const isCompact = () => window.innerWidth < CFG.compactBelow;
+  let barTight = false;   // Kopfzeile passt nicht ins Fenster → kompakt, auch auf großen Bildschirmen
+  const isCompact = () => window.innerWidth < CFG.compactBelow || barTight;
   const lbl = (long, short) => (isCompact() ? short : long);
-  function applyCompact() {
+  function applyCompact(again) {
+    if (!again) barTight = false;
     document.body.classList.toggle('lst-compact', isCompact());
     bar.querySelectorAll('button[data-long]').forEach(b => { b.textContent = lbl(b.dataset.long, b.dataset.short); });
     applyTheme();
@@ -996,6 +1011,7 @@
     updateNamesBtn();
     const other = bar.querySelector('#lst-open-other');
     other.textContent = state.mode === 'dispo' ? lbl('Karte öffnen', '⧉ Karte') : lbl('Dispo öffnen', '⧉ Dispo');
+    if (!again && !isCompact() && state.mode && bar.scrollWidth > bar.clientWidth + 2) { barTight = true; applyCompact(true); }
   }
 
   // Spiel-Menüleiste je Ansicht ein-/ausklappen (nur Karte / 1 Bildschirm)
@@ -1098,6 +1114,8 @@
       } catch (_) { flashBtn(btn, 'Fehler'); }
     } else if (btn.id === 'lst-btn-build') {
       toggleBuild(!state.buildOpen);
+    } else if (btn.id === 'lst-btn-app') {
+      if (APP && APP.menu) { const r = btn.getBoundingClientRect(); APP.menu(Math.round(r.left), Math.round(r.bottom)); }
     } else if (btn.id === 'lst-theme-btn') {
       state.theme = state.theme === 'leitstelle' ? 'klassisch' : 'leitstelle';
       safeSet(KEYS.theme, state.theme);
@@ -1198,8 +1216,6 @@
     ktp: [[440, 0, .18]],
     wecker: [[784, 0, .12], [988, .16, .12], [1175, .32, .2]],
   };
-  // PC-App (Electron): Lautstärke, Nachtruhe und Windows-Benachrichtigungen kommen von dort
-  const APP = (window.lssApp && typeof window.lssApp.notify === 'function') ? window.lssApp : null;
   function playTone(kind) {
     const vol = (CFG.soundLevels[state.soundIdx] || 0) * (APP ? APP.volume(kind) : 1);
     if (!vol || !TONES[kind]) return;

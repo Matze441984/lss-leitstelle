@@ -48,6 +48,7 @@ contextBridge.exposeInMainWorld('lssApp', {
     ipcRenderer.send('page:notify', { kind: clean(kind), title: clean(d.title), body: clean(d.body), missionId: clean(d.missionId) });
   },
   stat(name) { ipcRenderer.send('page:stat', clean(name)); },
+  menu(x, y) { ipcRenderer.send('page:menu', Number(x) || 0, Number(y) || 0); },
   counts(c) {
     const nf = Number(c && c.notfall) || 0, sp = Number(c && c.sprech) || 0;
     ipcRenderer.send('page:counts', { notfall: nf, sprech: sp }, nf + sp ? badge(nf + sp) : null);
