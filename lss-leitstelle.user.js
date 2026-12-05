@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         LSS Leitstellenansicht
 // @namespace    https://eihsing360.de/lss
-// @version      1.21.0
+// @version      1.22.0
 // @description  Leitstellenspiel.de als Leitstelle: zwei Fenster (#dispo + #karte), ein Bildschirm (#einzel) oder Handy (#handy), Gebäude-/Lehrgangsübersicht (#gebaeude). Einsatzhelfer mit Engpass-Warnung, KH-Betten, Fahrzeug-Benennung, Töne, zwei Designs.
 // @author       Matze
 // @match        https://www.leitstellenspiel.de/
@@ -729,6 +729,16 @@
   `;
 
   const iframeHelperCss = `
+  #lst-thw { margin:6px 0 10px; font:13px "Segoe UI", Arial, sans-serif; }
+  #lst-thw .lst-thw-title { text-transform:uppercase; letter-spacing:1px; font-size:11px; font-weight:700; color:#1565c0; margin-right:6px; }
+  #lst-thw .lst-thw-row { display:flex; flex-wrap:wrap; gap:5px; align-items:center; }
+  #lst-thw button { font:600 12px "Segoe UI", Arial, sans-serif; padding:4px 10px; border-radius:3px; cursor:pointer; border:1px solid #1565c0;
+                    background:#1565c0; color:#fff; }
+  #lst-thw button.lst-thw-part { background:#f9a825; border-color:#f9a825; color:#111; }
+  #lst-thw button.lst-thw-none { background:transparent; color:#90a4ae; border-color:#90a4ae; cursor:default; }
+  #lst-thw button small { font-weight:400; opacity:.85; margin-left:4px; }
+  #lst-thw .lst-thw-msg { font-size:12px; color:#607d8b; margin-top:4px; }
+  body.lst-dark #lst-thw .lst-thw-title { color:#64b5f6; }
   #lst-helper { margin:6px 0 10px; border:1px solid #d0d7de; border-left:4px solid #c9302c; border-radius:4px; background:#fafafa;
                 padding:6px 8px; font:13px "Segoe UI", Arial, sans-serif; color:#222; }
   #lst-helper .lst-h-head { display:flex; gap:12px; align-items:baseline; flex-wrap:wrap; margin-bottom:6px; }
@@ -2055,6 +2065,90 @@
     return [...notAvailable].map(r => r.label);
   }
 
+  // ---------- THW-Fachgruppen als Ganzes alarmieren (alle Fahrzeuge der Gruppe von EINER Wache) ----------
+  // Typ-IDs laut Fahrzeugmarkt; opt = Anhänger, die mitfahren, wenn vorhanden
+  const THW_GROUPS = [
+    { name: 'Zugtrupp', parts: [{ t: 40 }] },
+    { name: 'Bergungsgruppe', parts: [{ t: 39 }, { t: 44, opt: true }] },
+    { name: 'Notversorgung', parts: [{ t: 41 }, { t: 110, opt: true }] },
+    { name: 'Räumen', parts: [{ t: 42 }, { t: 43 }, { t: 45 }] },
+    { name: 'Wasserschaden/Pumpen', parts: [{ t: 100 }, { t: 123 }, { t: 101, opt: true }, { t: 102, opt: true }] },
+    { name: 'Elektroversorgung', parts: [{ t: 122 }, { t: 112 }] },
+    { name: 'Logistik-Verpflegung', parts: [{ t: 177 }, { t: 176 }, { t: 178 }] },
+    { name: 'Unbemannte Luftfahrtsysteme', parts: [{ t: 125 }] },
+    { name: 'Schwere Bergung', parts: [{ t: 109 }] },
+    { name: 'Brückenbau', parts: [{ t: 181 }, { t: 182 }, { t: 183, opt: true }] },
+    { name: 'Führung und Kommunikation', parts: [{ t: 144 }, { t: 145 }, { t: 147 }, { t: 148 }, { t: 146, opt: true }] },
+    { name: 'Ortung', parts: [{ t: 93 }, { t: 92, opt: true }] },
+    { name: 'Wassergefahren', parts: [{ t: 65 }, { t: 66, opt: true }, { t: 67, opt: true }, { t: 68, opt: true }] },
+    { name: 'Bergungstaucher', parts: [{ t: 69 }] },
+    { name: 'Ortsverband', parts: [{ t: 124 }] },
+  ];
+  const THW_TYPES = new Set(THW_GROUPS.flatMap(g => g.parts.map(p => String(p.t))));
+
+  function thwCandidates(doc) {
+    return [...doc.querySelectorAll('.vehicle_checkbox')].filter(cb => !cb.disabled && THW_TYPES.has(cb.getAttribute('vehicle_type_id')))
+      .map(cb => ({ cb, t: Number(cb.getAttribute('vehicle_type_id')), b: String(cb.getAttribute('building_id') || '').split('_')[0],
+        d: parseFloat(cb.getAttribute('data-distance')) || 999, tractive: cb.getAttribute('tractive_vehicle_id') || '0' }));
+  }
+  // Beste Wache für eine Fachgruppe: vollständig (alle Pflichtteile frei, nicht schon gewählt), sonst die mit den meisten Teilen
+  function planThwGroup(doc, g) {
+    const byB = new Map();
+    thwCandidates(doc).filter(c => !c.cb.checked).forEach(c => { if (!byB.has(c.b)) byB.set(c.b, []); byB.get(c.b).push(c); });
+    let best = null;
+    byB.forEach((list, b) => {
+      const pick = [];
+      let need = 0, have = 0;
+      g.parts.forEach(p => {
+        const c = list.filter(x => x.t === p.t && !pick.includes(x)).sort((a, z) => a.d - z.d)[0];
+        if (!p.opt) need += 1;
+        if (c) { pick.push(c); if (!p.opt) have += 1; }
+      });
+      if (!have) return;
+      const dist = Math.max(...pick.map(x => x.d));
+      const score = (have === need ? 1000 : 0) + have * 10 - dist / 1000;
+      if (!best || score > best.score) best = { b, pick, complete: have === need, have, need, score };
+    });
+    return best;
+  }
+  function renderThwAao(doc) {
+    let el = doc.getElementById('lst-thw');
+    const known = THW_GROUPS.filter(g => g.parts.some(p => !p.opt && [...doc.querySelectorAll(`.vehicle_checkbox[vehicle_type_id="${p.t}"]`)].length));
+    if (!known.length) { if (el) el.remove(); return; }
+    if (!el) {
+      const anchor = doc.querySelector('#mission-aao-group');
+      if (!anchor || !anchor.parentNode) return;
+      el = doc.createElement('div');
+      el.id = 'lst-thw';
+      anchor.parentNode.insertBefore(el, anchor.nextSibling);
+      el.addEventListener('click', e => {
+        const btn = e.target.closest('[data-lst-thw]');
+        if (!btn) return;
+        e.preventDefault();
+        const g = THW_GROUPS[Number(btn.dataset.lstThw)];
+        const plan = planThwGroup(doc, g);
+        if (!plan) { el.__msg = `${g.name}: gerade nichts frei`; renderThwAao(doc); return; }
+        plan.pick.forEach(c => {
+          if (!c.cb.checked) c.cb.click();
+          // Anhänger mit festem Zugfahrzeug: Zugfahrzeug mitnehmen
+          if (c.tractive !== '0') { const tr = doc.getElementById('vehicle_checkbox_' + c.tractive); if (tr && !tr.checked && !tr.disabled) tr.click(); }
+        });
+        const bname = (plan.pick[0].cb.closest('tr') || {}).getAttribute ? plan.pick[0].cb.closest('tr').getAttribute('building') : '';
+        el.__msg = `${g.name}${bname ? ' von ' + esc(bname) : ''}: ${plan.pick.length} Fahrzeug${plan.pick.length === 1 ? '' : 'e'} gewählt`
+          + (plan.complete ? '' : ` – unvollständig (${plan.have}/${plan.need})`);
+        renderThwAao(doc);
+      });
+    }
+    const html = `<div class="lst-thw-row"><span class="lst-thw-title">THW</span>` + known.map(g => {
+      const i = THW_GROUPS.indexOf(g);
+      const plan = planThwGroup(doc, g);
+      const cls = !plan ? 'lst-thw-none' : (plan.complete ? '' : 'lst-thw-part');
+      const tip = !plan ? 'Keine Fahrzeuge dieser Fachgruppe frei' : (plan.complete ? 'Vollständig frei – Klick wählt die ganze Fachgruppe von einer Wache' : `Nur teilweise frei (${plan.have}/${plan.need})`);
+      return `<button type="button" class="${cls}" data-lst-thw="${i}" title="${tip}">${g.name}</button>`;
+    }).join('') + `</div>` + (el.__msg ? `<div class="lst-thw-msg">${el.__msg}</div>` : '');
+    if (el.__html !== html) { el.innerHTML = html; el.__html = html; }
+  }
+
   function initHelper(win, doc) {
     if (doc.getElementById('lst-helper')) return;
     const helpLink = doc.querySelector('#mission_help');
@@ -2068,7 +2162,10 @@
     learnTypes(doc);
 
     getHelp(helpLink.getAttribute('href')).then(help => {
-      const update = () => { try { renderHelper(doc, help, box); } catch (err) { console.warn('[LSS-Leitstelle] Einsatzhelfer', err); } };
+      const update = () => {
+        try { renderHelper(doc, help, box); } catch (err) { console.warn('[LSS-Leitstelle] Einsatzhelfer', err); }
+        try { renderThwAao(doc); } catch (err) { console.warn('[LSS-Leitstelle] THW-AAO', err); }
+      };
       update();
       // Automatisch auswählen, sobald die Fahrzeugliste da ist (nur einmal pro geöffnetem Einsatz)
       if (CFG.autoSelect && !doc.__lstAutoSel) {
