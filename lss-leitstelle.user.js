@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         LSS Leitstellenansicht
 // @namespace    https://eihsing360.de/lss
-// @version      1.22.0
+// @version      1.22.1
 // @description  Leitstellenspiel.de als Leitstelle: zwei Fenster (#dispo + #karte), ein Bildschirm (#einzel) oder Handy (#handy), Gebäude-/Lehrgangsübersicht (#gebaeude). Einsatzhelfer mit Engpass-Warnung, KH-Betten, Fahrzeug-Benennung, Töne, zwei Designs.
 // @author       Matze
 // @match        https://www.leitstellenspiel.de/
@@ -131,6 +131,10 @@
   // Reihenfolge ist wichtig: spezifischere Muster zuerst.
   // ---------------------------------------------------------------------------
   const REQ_RULES = [
+    // Drohne: THW MTW-Tr UL, Feuerwehr MTF/ELW/ELW 2 Drohne
+    { re: /^drohneneinheit|^drohne/i, attrs: ['vt_125', 'vt_126', 'vt_128', 'vt_129'], short: 'Drohne' },
+    // Betreuungs- und Verpflegungsausstattung: THW Anh 12 Lbw (FGr Log-V), Feuerwehr FKH / GW-Verpflegung
+    { re: /^betreuungs- und verpflegungsausstattung|verpflegungsausstattung/i, attrs: ['vt_178', 'vt_141', 'vt_138'], short: 'Verpflegung' },
     { re: /^löschfahrzeuge, rüstwagen oder (gerätewagen )?öl/i, attrs: ['fire', 'rw', 'gwoel'], short: 'LF/RW/GW-Öl' },
     { re: /^löschfahrzeuge oder rüstwagen/i, attrs: ['fire', 'rw'], short: 'LF oder RW' },
     { re: /^löschfahrzeug/i, attrs: ['fire'], short: 'LF' },
@@ -1626,7 +1630,7 @@
   }
   function hasAny(attrs, keys) { return !!attrs && keys.some(k => attrs[k] && attrs[k] !== '0'); }
 
-  const VT_ONLY_TYPES = new Set(['184', '41', '98', '95', '73']); // Typen, die der Helfer allein über die Typnummer erkennt
+  const VT_ONLY_TYPES = new Set(['184', '41', '98', '95', '73', '125', '126', '128', '129', '178', '141', '138', '140', '176', '177']); // Typen, die der Helfer allein über die Typnummer erkennt
   function collectVehicles(doc) {
     const onScene = [], driving = [], selected = [];
     doc.querySelectorAll('#mission_vehicle_at_mission tbody tr, #mission_vehicle_driving tbody tr').forEach(tr => {
@@ -2028,7 +2032,26 @@
     return { reqs, other: pr.other };
   }
 
+  // Anhänger brauchen ihr Zugfahrzeug von derselben Wache – fehlt es in der Auswahl, wird das nächste passende dazugenommen
+  const TRAILER_TRACTIVE = { 178: [176], 141: [140, 138], 110: [41], 112: [122], 101: [123], 102: [123], 44: [41, 39, 45], 43: [42], 183: [181], 146: [145], 92: [93], 66: [65], 67: [65], 68: [65] };
+  function ensureTractives(doc) {
+    const all = [...doc.querySelectorAll('.vehicle_checkbox')];
+    const bOf = cb => String(cb.getAttribute('building_id') || '').split('_')[0];
+    all.filter(cb => cb.checked && TRAILER_TRACTIVE[cb.getAttribute('vehicle_type_id')]).forEach(tr => {
+      const fixed = tr.getAttribute('tractive_vehicle_id');
+      if (fixed && fixed !== '0') { const f = doc.getElementById('vehicle_checkbox_' + fixed); if (f && !f.checked && !f.disabled) f.click(); return; }
+      const types = TRAILER_TRACTIVE[tr.getAttribute('vehicle_type_id')].map(String);
+      const same = all.filter(cb => types.includes(cb.getAttribute('vehicle_type_id')) && bOf(cb) === bOf(tr));
+      if (same.some(cb => cb.checked)) return;
+      const pick = same.filter(cb => !cb.disabled).sort((a, z) => (parseFloat(a.getAttribute('data-distance')) || 999) - (parseFloat(z.getAttribute('data-distance')) || 999))[0];
+      if (pick) pick.click();
+    });
+  }
+
   function selectMissing(doc, help) {
+    try { return selectMissingInner(doc, help); } finally { try { ensureTractives(doc); } catch (_) { /* egal */ } }
+  }
+  function selectMissingInner(doc, help) {
     const usable = allReqs(doc, help).reqs.filter(r => r.attrs && !(r.prob && r.prob < 50));
     const free = () => [...doc.querySelectorAll('.vehicle_checkbox:not(:checked):not(:disabled)')]
       .map(cb => ({ cb, attrs: attrsFromCheckbox(cb), dist: parseFloat(cb.getAttribute('data-distance')) || 999, trailer: cb.getAttribute('trailer') === '1', itw: isItwCheckbox(cb) }))
@@ -2116,7 +2139,8 @@
     const known = THW_GROUPS.filter(g => g.parts.some(p => !p.opt && [...doc.querySelectorAll(`.vehicle_checkbox[vehicle_type_id="${p.t}"]`)].length));
     if (!known.length) { if (el) el.remove(); return; }
     if (!el) {
-      const anchor = doc.querySelector('#mission-aao-group');
+      // direkt unter den Einsatzhelfer, über die AAO des Spiels
+      const anchor = doc.getElementById('lst-helper') || doc.querySelector('#mission-aao-group');
       if (!anchor || !anchor.parentNode) return;
       el = doc.createElement('div');
       el.id = 'lst-thw';
