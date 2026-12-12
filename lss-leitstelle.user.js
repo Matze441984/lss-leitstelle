@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         LSS Leitstellenansicht
 // @namespace    https://eihsing360.de/lss
-// @version      1.22.2
+// @version      1.22.3
 // @description  Leitstellenspiel.de als Leitstelle: zwei Fenster (#dispo + #karte), ein Bildschirm (#einzel) oder Handy (#handy), Gebäude-/Lehrgangsübersicht (#gebaeude). Einsatzhelfer mit Engpass-Warnung, KH-Betten, Fahrzeug-Benennung, Töne, zwei Designs.
 // @author       Matze
 // @match        https://www.leitstellenspiel.de/
@@ -344,6 +344,24 @@
   #lst-names .lst-n-foot { display:flex; gap:8px; justify-content:flex-end; align-items:center; padding:8px 12px; }
   #lst-names .lst-n-foot span { flex:1; font-size:12px; opacity:.85; }
   #lst-names button { font:600 12px "Segoe UI", Arial, sans-serif; padding:4px 10px; border-radius:3px; cursor:pointer; }
+  /* Lehrgänge & Ausbauten: Zeilen mit Platz für lange Namen */
+  #lst-names .lst-n-rrow { grid-template-columns:1fr auto 80px; }
+  #lst-names .lst-n-rrow .lst-n-old { white-space:normal; overflow:visible; opacity:1; }
+  #lst-names .lst-n-rhead { display:flex; justify-content:space-between; align-items:center; padding:6px 0 4px; font-weight:700; }
+  /* Handy: Dialoge füllen die Breite, Zeilen brechen um statt abzuschneiden */
+  body.lst-mode-handy #lst-names { left:6px; right:6px; width:auto; max-height:calc(100dvh - var(--lst-top, 70px) - var(--lst-tabs, 58px) - var(--lst-sb, 0px) - 20px); }
+  body.lst-mode-handy #lst-names .lst-n-list { padding:4px 10px; }
+  body.lst-mode-handy #lst-names .lst-n-rrow { grid-template-columns:1fr auto; grid-template-areas:"info btn" "mid btn"; row-gap:4px; padding:8px 0; }
+  body.lst-mode-handy #lst-names .lst-n-rrow > :nth-child(1) { grid-area:info; }
+  body.lst-mode-handy #lst-names .lst-n-rrow > :nth-child(2) { grid-area:mid; }
+  body.lst-mode-handy #lst-names .lst-n-rrow > :nth-child(3) { grid-area:btn; align-self:center; }
+  body.lst-mode-handy #lst-names .lst-n-rrow > div:empty { display:none; }
+  body.lst-mode-handy #lst-names .lst-n-rrow > :nth-child(2):not(:has(button)) { font-size:12px; opacity:.85; }
+  body.lst-mode-handy #lst-names .lst-n-rrow > :nth-child(2) button { width:100%; }
+  body.lst-mode-handy #lst-names .lst-n-foot { flex-wrap:wrap; padding:8px 10px; }
+  body.lst-mode-handy #lst-names .lst-n-foot span { flex:0 0 100%; }
+  body.lst-mode-handy #lst-names .lst-n-foot button { flex:1 1 0; min-height:34px; }
+  body.lst-mode-handy #lst-names button { min-height:32px; }
   body.lst-theme-klassisch #lst-names { background:#fff; color:#333; border:1px solid #ccc; }
   body.lst-theme-klassisch #lst-names .lst-n-head { background:#c9302c; color:#fff; }
   body.lst-theme-klassisch #lst-names .lst-n-row { border-bottom:1px solid #eee; }
@@ -4185,12 +4203,12 @@
     namesBox.dataset.kind = 'remind';
     namesBox.innerHTML = `<div class="lst-n-head">Lehrgänge & Ausbauten</div>
       <div class="lst-n-list">
-        ${done.length ? '<div style="padding:4px 0;font-weight:700">Fertig</div>' : ''}
-        ${done.map(([k, it]) => `<div class="lst-n-row"><div class="lst-n-old"><b>✔ ${esc(it.what.replace(/^Lehrgang (\w+)$/, (m, key) => 'Lehrgang ' + eduName(key)))}</b><small>${esc(it.where)} · fertig ${fmtWhen(it.at && it.at < it.end ? it.at : it.end)}</small></div>
+        ${done.length ? `<div class="lst-n-rhead"><span>Fertig</span>${done.length > 1 ? '<button type="button" data-lst-rdoneall="1">Alle erledigt</button>' : ''}</div>` : ''}
+        ${done.map(([k, it]) => `<div class="lst-n-row lst-n-rrow"><div class="lst-n-old"><b>✔ ${esc(it.what.replace(/^Lehrgang (\w+)$/, (m, key) => 'Lehrgang ' + eduName(key)))}</b><small>${esc(it.where)} · fertig ${fmtWhen(it.at && it.at < it.end ? it.at : it.end)}</small></div>
           <div>${it.kind === 'schooling' ? `<button type="button" class="lst-primary" data-lst-assist="${esc(it.edu)}">Zuweisen …</button>` : ''}</div>
           <button type="button" data-lst-rdone="${k}">Erledigt</button></div>`).join('')}
         ${next.length ? '<div style="padding:8px 0 4px;font-weight:700">Läuft noch</div>' : ''}
-        ${next.map(([, it]) => `<div class="lst-n-row"><div class="lst-n-old">${esc(it.what)}<small>${esc(it.where)}</small></div><div>${fmtWhen(it.end)}</div><div></div></div>`).join('')}
+        ${next.map(([, it]) => `<div class="lst-n-row lst-n-rrow"><div class="lst-n-old">${esc(it.what)}<small>${esc(it.where)}</small></div><div>${fmtWhen(it.end)}</div><div></div></div>`).join('')}
         ${!done.length && !next.length ? '<div style="padding:8px 0">Nichts offen.</div>' : ''}
       </div>
       <div class="lst-n-foot"><span>${esc(msg || 'Nach einem Lehrgang weist „Zuweisen …“ die frisch Ausgebildeten passenden Fahrzeugen fest zu.')}</span>
@@ -4277,6 +4295,11 @@
       delete queue[t.dataset.lstQdel];
       saveQueue();
       openQueueBox();
+    } else if (t.dataset.lstRdoneall) {
+      remind.done = {};
+      safeSet(REMIND_KEY, JSON.stringify(remind));
+      updateRemindBtn();
+      openRemindBox();
     } else if (t.dataset.lstRdone) {
       delete remind.done[t.dataset.lstRdone];
       safeSet(REMIND_KEY, JSON.stringify(remind));
