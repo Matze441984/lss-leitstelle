@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         LSS Leitstellenansicht
 // @namespace    https://eihsing360.de/lss
-// @version      1.24.0
+// @version      1.25.0
 // @description  Leitstellenspiel.de als Leitstelle: zwei Fenster (#dispo + #karte), ein Bildschirm (#einzel) oder Handy (#handy), Gebäude-/Lehrgangsübersicht (#gebaeude). Einsatzhelfer mit Engpass-Warnung, KH-Betten, Fahrzeug-Benennung, Töne, zwei Designs.
 // @author       Matze
 // @match        https://www.leitstellenspiel.de/
@@ -37,6 +37,8 @@
     plannedAlarmMs: 5 * 60000,     // Wecker: so lange vor Beginn eines geplanten Einsatzes melden
     hospitalWarnFree: 2,           // KH-Anzeige wird orange, wenn nur noch so viele Betten frei sind
     vehicleRefreshMs: 120000,      // Vollabgleich Fahrzeuge (/api/vehicles)
+    swColRefreshMs: 20000,         // Sprechwunsch-Spalte rechts im Funk: Abgleich mit dem Spiel alle 20 s
+    swColWidth: 32,                // Breite dieser Spalte (% der Funkleiste)
     buildingRefreshMs: 60000,      // Abgleich Gebäude (/api/buildings, u. a. Bettenbelegung der KH)
     hideNavbarInMap: true,         // Spiel-Menüleiste in Karte / 1 Bildschirm standardmäßig einklappen (Button "☰ Menü")
     compactBelow: 1700,            // Unter dieser Fensterbreite (px) wird die Kopfzeile kompakt (Laptop)
@@ -588,6 +590,26 @@
   body.lst-mode-dispo #missions-panel-body, body.lst-mode-dispo #radio_panel_body {
        flex:1 1 auto; min-height:0; height:auto !important; max-height:none !important; overflow-y:auto !important; }
   body.lst-mode-dispo .ui-resizable-handle { display:none !important; }
+  /* Sprechwünsche rechts in der Funkleiste (Dispo + Ein Bildschirm); oben im Funk werden die eigenen dafür ausgeblendet */
+  #lst-sw-col { display:none; }
+  body.lst-mode-dispo #radio_outer, body.lst-mode-einzel #radio_outer { flex-direction:row !important; }
+  body.lst-mode-dispo #radio_outer > #radio, body.lst-mode-einzel #radio_outer > #radio { flex:1 1 0 !important; min-width:0 !important; }
+  body.lst-mode-dispo #lst-sw-col, body.lst-mode-einzel #lst-sw-col { display:flex; flex-direction:column; flex:0 0 ${CFG.swColWidth}%; min-width:220px; max-width:560px; min-height:0;
+       box-sizing:border-box; border-left:2px solid #1f2d3a; background:#0f1a24; color:#cfd8dc; font:12px "Segoe UI", Arial, sans-serif; }
+  body.lst-theme-klassisch #lst-sw-col { background:#f4f4f4; color:#222; border-left-color:#b0b0b0; }
+  #lst-sw-col .lst-sw-head { flex:0 0 auto; padding:4px 8px; font-weight:700; background:#2b3947; color:#fff; }
+  #lst-sw-col.lst-sw-has .lst-sw-head { background:#d32f2f; }
+  #lst-sw-col .lst-sw-list { flex:1 1 auto; min-height:0; overflow-y:auto; }
+  #lst-sw-col .lst-sw-row { display:flex; align-items:center; gap:6px; padding:3px 8px; border-bottom:1px solid rgba(128,128,128,.25); cursor:pointer; }
+  #lst-sw-col .lst-sw-row:hover { background:rgba(255,167,0,.16); }
+  #lst-sw-col .lst-sw-row b { white-space:nowrap; }
+  #lst-sw-col .lst-sw-m { flex:1 1 auto; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; opacity:.85; }
+  #lst-sw-col .lst-sw-row small { white-space:nowrap; opacity:.85; }
+  #lst-sw-col .lst-sw-old small { color:#ff9800; font-weight:700; opacity:1; }
+  #lst-sw-col .lst-sw-row button { flex:0 0 auto; padding:1px 7px; font-size:11px; font-weight:700; border-radius:3px; border:1px solid #b36b00; background:#ffa000; color:#000; cursor:pointer; }
+  #lst-sw-col .lst-sw-empty { padding:8px; opacity:.7; }
+  body.lst-mode-dispo #radio_messages_important li:not(.radio_message_alliance):not(:has(.radio_message_close)),
+  body.lst-mode-einzel #radio_messages_important li:not(.radio_message_alliance):not(:has(.radio_message_close)) { display:none !important; }
   body.lst-mode-dispo .big_map_window_head { cursor:default !important; }
   /* Hintergrund unsichtbar, aber mit echter Größe – das Spiel berechnet daraus die Fenstergröße */
   body.lst-mode-dispo #lightbox_background { position:fixed !important; top:var(--lst-top) !important; left:var(--lst-left) !important;
@@ -3472,7 +3494,46 @@
   });
 
   const scheduleBldRender = throttleRaf(renderBuildingsView);
-  function renderAll() { renderCounts(); renderStations(); if (bldVisible() && bld.tab === 'gebaeude') scheduleBldRender(); }
+  // Sprechwünsche rechts in der Funkleiste: eigene Fahrzeuge im Status 5, ältester zuerst. Live über den Spiel-Funk, alle 20 s Abgleich.
+  const swColActive = () => state.mode === 'dispo' || state.mode === 'einzel';
+  let swColHtml = '';
+  function renderSwCol() {
+    if (!swColActive()) return;
+    const ro = document.getElementById('radio_outer');
+    if (!ro) return;
+    let col = document.getElementById('lst-sw-col');
+    if (!col) {
+      col = document.createElement('div');
+      col.id = 'lst-sw-col';
+      col.innerHTML = '<div class="lst-sw-head"></div><div class="lst-sw-list"></div>';
+      ro.appendChild(col);
+      swColHtml = '';
+      col.addEventListener('click', e => {
+        if (e.target.closest('[data-lst-sw-ziel]')) { e.stopPropagation(); openSprechBox(); return; }
+        const row = e.target.closest('.lst-sw-row');
+        if (!row || typeof window.lightboxOpen !== 'function') return;
+        window.lightboxOpen(row.dataset.mid ? '/missions/' + row.dataset.mid : '/vehicles/' + row.dataset.vid);
+      });
+    }
+    const now = Date.now();
+    const rows = [];
+    state.vehicles.forEach((v, vid) => { if (v.fms === 5) rows.push({ vid, caption: v.caption, mid: state.sprech.get(vid) || v.mission || null, since: v.since || now }); });
+    rows.sort((a, b) => a.since - b.since);
+    const html = `${rows.length}|` + (rows.map(r => {
+      const mins = Math.max(0, Math.floor((now - r.since) / 60000));
+      return `<div class="lst-sw-row${mins >= 5 ? ' lst-sw-old' : ''}" data-vid="${r.vid}"${r.mid ? ` data-mid="${esc(r.mid)}"` : ''} title="Klick: ${r.mid ? 'Einsatz' : 'Fahrzeug'} öffnen">
+        <b>${esc(r.caption)}</b><span class="lst-sw-m">${r.mid ? esc(missionCaption(r.mid)) : 'ohne Einsatz'}</span><small>${mins < 1 ? 'neu' : mins + ' Min.'}</small>
+        <button type="button" data-lst-sw-ziel="1" title="Transportziel wählen (Krankenhaus)">Ziel</button></div>`;
+    }).join('') || '<div class="lst-sw-empty">Keine Sprechwünsche</div>');
+    if (html === swColHtml) return;
+    swColHtml = html;
+    col.classList.toggle('lst-sw-has', rows.length > 0);
+    col.querySelector('.lst-sw-head').textContent = `📻 Sprechwünsche (${rows.length})`;
+    col.querySelector('.lst-sw-list').innerHTML = html.slice(html.indexOf('|') + 1);
+  }
+  setInterval(() => { if (swColActive() && document.visibilityState === 'visible') loadVehicles(); else renderSwCol(); }, CFG.swColRefreshMs);
+
+  function renderAll() { renderCounts(); renderStations(); renderSwCol(); if (bldVisible() && bld.tab === 'gebaeude') scheduleBldRender(); }
   const scheduleRender = throttleRaf(renderAll);
 
   // ===========================================================================
