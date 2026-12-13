@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         LSS Leitstellenansicht
 // @namespace    https://eihsing360.de/lss
-// @version      1.23.0
+// @version      1.23.1
 // @description  Leitstellenspiel.de als Leitstelle: zwei Fenster (#dispo + #karte), ein Bildschirm (#einzel) oder Handy (#handy), Gebäude-/Lehrgangsübersicht (#gebaeude). Einsatzhelfer mit Engpass-Warnung, KH-Betten, Fahrzeug-Benennung, Töne, zwei Designs.
 // @author       Matze
 // @match        https://www.leitstellenspiel.de/
@@ -233,6 +233,9 @@
 
   // Nur auf der Hauptseite mit Karte arbeiten
   if (!document.getElementById('map_outer') || !document.getElementById('missions_outer')) return;
+
+  // Spieltöne so früh wie möglich abfangen (Funktion ist weiter unten definiert, wird hochgezogen)
+  try { installGameMute(); } catch (_) { /* egal */ }
 
   // ===========================================================================
   // Zustand & Helfer
@@ -1295,15 +1298,35 @@
   function applyGameMute() {
     const m = gameMuted();
     try { document.querySelectorAll('audio, video').forEach(el => { if (el.muted !== m) el.muted = m; }); } catch (_) { /* egal */ }
+    installGameMute();
   }
-  try {
-    const proto = window.HTMLMediaElement && window.HTMLMediaElement.prototype;
-    if (proto && !proto.__lstMute) {
-      const origPlay = proto.play;
-      proto.play = function () { try { if (gameMuted()) this.muted = true; } catch (_) { /* egal */ } return origPlay.apply(this, arguments); };
-      proto.__lstMute = true;
-    }
-  } catch (_) { /* egal */ }
+  // Mehrfach abgesichert: (1) Spiel-Funktion play() (Sprechwunsch fms5, Funk, Gong), (2) Audio-Konstruktor, (3) alle Medienelemente beim Abspielen
+  function installGameMute() {
+    try {
+      if (typeof window.play === 'function' && !window.play.__lstMute) {
+        const origGamePlay = window.play;
+        const wrapped = function () { let m = false; try { m = gameMuted(); } catch (_) { /* egal */ } if (m) return true; return origGamePlay.apply(this, arguments); };
+        wrapped.__lstMute = true;
+        window.play = wrapped;
+      }
+    } catch (_) { /* egal */ }
+    try {
+      const NA = window.Audio;
+      if (typeof NA === 'function' && !NA.__lstMute) {
+        const WA = function () { const el = new (Function.prototype.bind.apply(NA, [null].concat(Array.prototype.slice.call(arguments))))(); try { if (gameMuted()) el.muted = true; } catch (_) { /* egal */ } return el; };
+        WA.prototype = NA.prototype; WA.__lstMute = true;
+        window.Audio = WA;
+      }
+    } catch (_) { /* egal */ }
+    try {
+      const proto = window.HTMLMediaElement && window.HTMLMediaElement.prototype;
+      if (proto && !proto.__lstMute) {
+        const origPlay = proto.play;
+        proto.play = function () { try { if (gameMuted()) this.muted = true; } catch (_) { /* egal */ } return origPlay.apply(this, arguments); };
+        proto.__lstMute = true;
+      }
+    } catch (_) { /* egal */ }
+  }
   setInterval(applyGameMute, 1500);
 
   function getAudio() {
