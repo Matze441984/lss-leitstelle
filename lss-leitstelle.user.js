@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         LSS Leitstellenansicht
 // @namespace    https://eihsing360.de/lss
-// @version      1.22.3
+// @version      1.22.4
 // @description  Leitstellenspiel.de als Leitstelle: zwei Fenster (#dispo + #karte), ein Bildschirm (#einzel) oder Handy (#handy), Gebäude-/Lehrgangsübersicht (#gebaeude). Einsatzhelfer mit Engpass-Warnung, KH-Betten, Fahrzeug-Benennung, Töne, zwei Designs.
 // @author       Matze
 // @match        https://www.leitstellenspiel.de/
@@ -1994,12 +1994,12 @@
       if (!covered(['vt_itw'])) reqs.push({ name: 'ITW', label: 'ITW', n: nPat, attrs: ['vt_itw'], fromPatients: true });
       return { reqs, other: [] };
     }
-    const base = ktp ? { label: 'KTW', attrs: ['ktw', 'ktw_or_rtw'] } : { label: 'RTW', attrs: ['rtw', 'naw', 'vt_' + GRTW_TYPE] };
+    const base = ktp ? { label: 'KTW', attrs: ['ktw', 'ktw_or_rtw'], prefer: ['ktw'] } : { label: 'RTW', attrs: ['rtw', 'naw', 'vt_' + GRTW_TYPE] };
     // Notarztbedarf (gefordert oder >= 50 %) → GRTW zählt nur 3, sonst 7
     const nefNeeded = !ktp && (pats.some(pt => /NEF|Notarzt|NAW/i.test(pt.textContent))
       || Object.entries(help.probs || {}).some(([k, p]) => /^nef/i.test(k) && Number(p) >= 50));
     const grtwCap = nefNeeded ? 3 : 7;
-    if (!covered(base.attrs)) reqs.push({ name: base.label, label: base.label, n: nPat, attrs: base.attrs, fromPatients: true,
+    if (!covered(base.attrs)) reqs.push({ name: base.label, label: base.label, n: nPat, attrs: base.attrs, prefer: base.prefer, fromPatients: true,
       wt: a => (a && a['vt_' + GRTW_TYPE] ? grtwCap : 1), grtwCap });
     // NEF: ausdrücklich gefordert oder Wahrscheinlichkeit >= 50 % (dann je Patient anteilig, aufgerundet)
     if (!ktp && !covered(PATIENT_DEMANDS.NEF.attrs)) {
@@ -2094,7 +2094,9 @@
         const remaining = open.n - (count(open, v.onScene) + count(open, v.driving) + count(open, v.selected));
         const isGrtw = c => !!c.attrs['vt_' + GRTW_TYPE];
         // Viele Patienten: erst den GRTW, sonst normal (GRTW nicht für 1–2 Patienten verbrauchen)
-        const cand = (open.wt && remaining >= 3 && free().find(c => isGrtw(c) && hasAny(c.attrs, open.attrs)))
+        // Krankentransport: echte KTW zuerst, RTW/NAW nur als Ersatz, wenn kein KTW mehr frei ist (RTW bleiben für Notfälle)
+        const pref = open.prefer ? free().find(c => hasAny(c.attrs, open.prefer)) : null;
+        const cand = pref || (open.wt && remaining >= 3 && free().find(c => isGrtw(c) && hasAny(c.attrs, open.attrs)))
           || free().find(c => hasAny(c.attrs, open.attrs) && !(open.wt && isGrtw(c) && remaining < 3))
           || free().find(c => hasAny(c.attrs, open.attrs));
         if (cand) cand.cb.click(); else notAvailable.add(open);
