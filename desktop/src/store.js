@@ -13,6 +13,7 @@ const DEFAULTS = {
   zoom: 1.0,
   theme: 'leitstelle',         // klassisch | leitstelle
   muted: false,
+  muteGame: true,              // Originaltöne des Spiels stumm (nur in der App)
   volume: { master: 80, notfall: 100, verband: 80, ktp: 60, sprechwunsch: 100, wecker: 100 },
   notify: {
     enabled: true,

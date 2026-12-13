@@ -2,7 +2,7 @@
 // Brücke zwischen Spielseite (Userscript) und App: Benachrichtigungen, Lautstärke, Zähler
 const { contextBridge, ipcRenderer } = require('electron');
 
-let cfg = { volume: { master: 80 }, muted: false, quiet: { enabled: false } };
+let cfg = { volume: { master: 80 }, muted: false, muteGame: true, quiet: { enabled: false } };
 try { cfg = ipcRenderer.sendSync('page:get-settings') || cfg; } catch (_) { /* Standard */ }
 ipcRenderer.on('settings', (e, s) => { cfg = s || cfg; });
 
@@ -43,6 +43,7 @@ contextBridge.exposeInMainWorld('lssApp', {
     const one = v[kind] === undefined ? 100 : Number(v[kind]);
     return Math.max(0, Math.min(1, ((Number(v.master) || 0) / 100) * (one / 100)));
   },
+  muteGame() { return cfg.muteGame !== false; },
   notify(kind, d) {
     d = d || {};
     ipcRenderer.send('page:notify', { kind: clean(kind), title: clean(d.title), body: clean(d.body), missionId: clean(d.missionId) });

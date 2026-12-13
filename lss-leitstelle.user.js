@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         LSS Leitstellenansicht
 // @namespace    https://eihsing360.de/lss
-// @version      1.22.4
+// @version      1.23.0
 // @description  Leitstellenspiel.de als Leitstelle: zwei Fenster (#dispo + #karte), ein Bildschirm (#einzel) oder Handy (#handy), Gebäude-/Lehrgangsübersicht (#gebaeude). Einsatzhelfer mit Engpass-Warnung, KH-Betten, Fahrzeug-Benennung, Töne, zwei Designs.
 // @author       Matze
 // @match        https://www.leitstellenspiel.de/
@@ -290,6 +290,7 @@
   /* In der PC-App steuert die App Fenster und Design – diese Knöpfe sind dort überflüssig */
   body.lst-in-app #lst-open-other, body.lst-in-app #lst-theme-btn, body.lst-in-app #lst-bar [data-lst-mode] { display:none !important; }
   body.lst-in-app #lst-btn-app { display:inline-block !important; }
+  body.lst-in-app #lst-btn-gmute { display:none !important; }
   #lst-btn-app { background:#ffb300 !important; color:#111 !important; border-color:#ffb300 !important; }
   #lst-bar .lst-clock { font-variant-numeric:tabular-nums; font-size:20px; letter-spacing:1px; }
   #lst-bar .lst-date { opacity:.75; font-weight:400; }
@@ -844,6 +845,7 @@
     <button type="button" id="lst-btn-remind" style="display:none" title="Lehrgänge und Ausbauten"></button>
     <button type="button" id="lst-btn-queue" style="display:none" title="Vorgemerkte Nachalarmierungen"></button>
     <button type="button" id="lst-btn-sound" title="Ton bei neuen Einsätzen und Sprechwunsch (Aus / Leise / Laut)"></button>
+    <button type="button" id="lst-btn-gmute" title="Originaltöne des Spiels stumm schalten (die Töne dieses Skripts bleiben)"></button>
     <button type="button" id="lst-btn-nav" title="Menüleiste des Spiels ein-/ausklappen (Credits, Suche, Menüs)" data-long="☰ Menü" data-short="☰">☰ Menü</button>
     <button type="button" id="lst-btn-stations" title="Wachenübersicht ein-/ausblenden" data-long="Wachen" data-short="🚒">Wachen</button>
     <button type="button" id="lst-btn-home" title="Zur Standardansicht der Karte springen" data-long="⌂ Standard" data-short="⌂">⌂ Standard</button>
@@ -925,6 +927,7 @@
     else { HTABS.forEach(t => b.classList.remove('lst-htab-' + t.id)); b.classList.remove('lst-has-s5'); }
     applyTheme();
     updateSoundBtn();
+    updateGmuteBtn();
     updateStationsBtn();
     applyNav();
     applyCompact();
@@ -1077,6 +1080,7 @@
     bar.querySelectorAll('button[data-long]').forEach(b => { b.textContent = lbl(b.dataset.long, b.dataset.short); });
     applyTheme();
     updateSoundBtn();
+    updateGmuteBtn();
     updateNamesBtn();
     const other = bar.querySelector('#lst-open-other');
     other.textContent = state.mode === 'dispo' ? lbl('Karte öffnen', '⧉ Karte') : lbl('Dispo öffnen', '⧉ Dispo');
@@ -1136,6 +1140,13 @@
     const btn = bar.querySelector('#lst-btn-sound');
     btn.textContent = (isCompact() ? ['🔕', '🔉', '🔊'] : ['🔕 Ton aus', '🔉 Leise', '🔊 Laut'])[state.soundIdx] || '🔉';
     btn.classList.toggle('lst-on', state.soundIdx > 0);
+  }
+  function updateGmuteBtn() {
+    const btn = bar.querySelector('#lst-btn-gmute');
+    if (!btn) return;
+    const m = gameMuted();
+    btn.textContent = isCompact() ? (m ? '🎵✖' : '🎵') : (m ? '🎵 Spiel stumm' : '🎵 Spiel-Ton');
+    btn.classList.toggle('lst-on', !m);
   }
   function updateStationsBtn() {
     bar.querySelector('#lst-btn-stations').classList.toggle('lst-on', state.stationsOpen && !state.buildOpen);
@@ -1198,7 +1209,12 @@
       state.soundIdx = (state.soundIdx + 1) % CFG.soundLevels.length;
       safeSet(KEYS.sound, String(state.soundIdx));
       updateSoundBtn();
+      updateGmuteBtn();
       if (state.soundIdx > 0) playTone('notfall');
+    } else if (btn.id === 'lst-btn-gmute') {
+      safeSet('lst-gamemute', gameMuted() ? '0' : '1');
+      applyGameMute();
+      updateGmuteBtn();
     } else if (btn.id === 'lst-btn-stations') {
       if (state.buildOpen) { toggleBuild(false); if (state.stationsOpen) return; }
       state.stationsOpen = !state.stationsOpen;
@@ -1268,6 +1284,28 @@
   // ===========================================================================
   let audioCtx = null;
   const lastTone = {};
+  // Originaltöne des Spiels stumm schalten: In den Apps standardmäßig an (PC-App: Einstellung in der App), sonst per Knopf
+  function gameMuted() {
+    if (APP && typeof APP.muteGame === 'function') { try { return !!APP.muteGame(); } catch (_) { /* weiter */ } }
+    const v = safeGet('lst-gamemute');
+    if (v === '1') return true;
+    if (v === '0') return false;
+    return /LSSLeitstelleApp/.test(navigator.userAgent || '');
+  }
+  function applyGameMute() {
+    const m = gameMuted();
+    try { document.querySelectorAll('audio, video').forEach(el => { if (el.muted !== m) el.muted = m; }); } catch (_) { /* egal */ }
+  }
+  try {
+    const proto = window.HTMLMediaElement && window.HTMLMediaElement.prototype;
+    if (proto && !proto.__lstMute) {
+      const origPlay = proto.play;
+      proto.play = function () { try { if (gameMuted()) this.muted = true; } catch (_) { /* egal */ } return origPlay.apply(this, arguments); };
+      proto.__lstMute = true;
+    }
+  } catch (_) { /* egal */ }
+  setInterval(applyGameMute, 1500);
+
   function getAudio() {
     if (!audioCtx) {
       const AC = window.AudioContext || window.webkitAudioContext;

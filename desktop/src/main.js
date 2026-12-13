@@ -349,7 +349,7 @@ function broadcastSettings() {
 }
 
 function pageSettings() {
-  return { volume: settings.volume, muted: settings.muted, quiet: settings.quiet };
+  return { volume: settings.volume, muted: settings.muted, muteGame: settings.muteGame, quiet: settings.quiet };
 }
 
 ipcMain.on('page:get-settings', e => { e.returnValue = pageSettings(); });
@@ -450,6 +450,7 @@ function menuTemplate() {
     { label: layout === 'einzel' ? 'Gebäude in eigenem Fenster (F4)' : 'Gebäude statt Karte (F4)', type: 'checkbox', checked: !!settings.buildingsView, click: m => toggleBuildings(m.checked) },
     { type: 'separator' },
     { label: 'Ton aus (Strg+M)', type: 'checkbox', checked: settings.muted, click: toggleMute },
+    { label: 'Spieltöne des Spiels stumm', type: 'checkbox', checked: settings.muteGame !== false, click: m => { settings.muteGame = m.checked; store.saveSettings(); broadcastSettings(); } },
     { label: 'Benachrichtigungen', type: 'checkbox', checked: settings.notify.enabled, click: m => { settings.notify.enabled = m.checked; store.saveSettings(); broadcastSettings(); } },
     { label: 'Design', submenu: [['leitstelle', 'Leitstelle (dunkel)'], ['klassisch', 'Klassisch (hell)']].map(([k, l]) => ({ label: l, type: 'radio', checked: settings.theme === k, click: () => { settings.theme = k; store.saveSettings(); applySettings({ themeChanged: true }); } })) },
     { type: 'separator' },
