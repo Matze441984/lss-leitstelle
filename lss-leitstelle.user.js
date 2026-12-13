@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         LSS Leitstellenansicht
 // @namespace    https://eihsing360.de/lss
-// @version      1.23.1
+// @version      1.23.2
 // @description  Leitstellenspiel.de als Leitstelle: zwei Fenster (#dispo + #karte), ein Bildschirm (#einzel) oder Handy (#handy), Gebäude-/Lehrgangsübersicht (#gebaeude). Einsatzhelfer mit Engpass-Warnung, KH-Betten, Fahrzeug-Benennung, Töne, zwei Designs.
 // @author       Matze
 // @match        https://www.leitstellenspiel.de/
@@ -2104,7 +2104,8 @@
         const ex = reqs.find(r => r.attrs && r.attrs.some(a => it.rule.attrs.includes(a)));
         const have = reqCount(ex || { attrs: it.rule.attrs }, onScene);
         const total = have + it.n;
-        if (ex) { if (total > ex.n) { ex.n = total; ex.live = true; delete ex.prob; } }
+        // Mehr als geplant ODER eine Wahrscheinlichkeits-Anforderung (z. B. GW-A 10 %), die das Spiel jetzt ausdrücklich fordert → sicher nötig
+        if (ex) { if (total > ex.n || (ex.prob && it.n > 0)) { ex.n = Math.max(ex.n, total); ex.live = true; delete ex.prob; } }
         else reqs.push({ name: it.label, label: it.rule.short, n: total, attrs: it.rule.attrs, live: true });
       });
     }
