@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         LSS Leitstellenansicht
 // @namespace    https://eihsing360.de/lss
-// @version      1.23.2
+// @version      1.24.0
 // @description  Leitstellenspiel.de als Leitstelle: zwei Fenster (#dispo + #karte), ein Bildschirm (#einzel) oder Handy (#handy), Gebäude-/Lehrgangsübersicht (#gebaeude). Einsatzhelfer mit Engpass-Warnung, KH-Betten, Fahrzeug-Benennung, Töne, zwei Designs.
 // @author       Matze
 // @match        https://www.leitstellenspiel.de/
@@ -775,6 +775,9 @@
   #lst-helper .lst-h-item { display:inline-flex; align-items:center; gap:6px; padding:3px 8px; border-radius:3px; border:1px solid; font-weight:600; }
   #lst-helper .lst-h-item .lst-h-n { font-size:14px; font-variant-numeric:tabular-nums; }
   #lst-helper .lst-h-item small { font-weight:400; opacity:.85; }
+  #lst-helper .lst-h-item.lst-h-click { cursor:pointer; user-select:none; -webkit-user-select:none; }
+  #lst-helper .lst-h-item.lst-h-click:hover { filter:brightness(1.3); box-shadow:0 0 0 1px currentColor; }
+  #lst-helper .lst-h-item.lst-h-click:active { transform:translateY(1px); }
   #lst-helper .lst-h-ok   { background:#e8f5e9; border-color:#66bb6a; color:#1b5e20; }
   #lst-helper .lst-h-sel  { background:#e3f2fd; border-color:#42a5f5; color:#0d47a1; }
   #lst-helper .lst-h-miss { background:#ffebee; border-color:#ef5350; color:#b71c1c; }
@@ -1788,8 +1791,8 @@
     if (help.info.pump) meta.push(`Abpumpen <b>${fmtNum(help.info.pump)} l</b>`);
     if (help.info.duration) meta.push(`Dauer ${esc(help.info.duration)}`);
 
-    const grid = items.map(({ r, cls, detail }) =>
-      `<span class="lst-h-item ${cls}${r.prob ? ' lst-h-opt' : ''}" title="${esc(r.name)}${r.fromPatients ? ' – aus den Patienten abgeleitet' : ''}${r.prob ? ' – nur mit ' + r.prob + ' % Wahrscheinlichkeit' : ''}">
+    const grid = items.map(({ r, cls, detail }, idx) =>
+      `<span class="lst-h-item ${cls}${r.prob ? ' lst-h-opt' : ''}${r.attrs ? ' lst-h-click' : ''}"${r.attrs ? ` data-lst-chip="${idx}"` : ''} title="${esc(r.name)}${r.fromPatients ? ' – aus den Patienten abgeleitet' : ''}${r.prob ? ' – nur mit ' + r.prob + ' % Wahrscheinlichkeit' : ''}${r.attrs ? ' – Klick: nächstes freies Fahrzeug auswählen (nochmal klicken: wieder abwählen, Umschalt+Klick: alle fehlenden)' : ''}">
         <span class="lst-h-n">${r.n}×</span> ${esc(r.label)}${r.prob ? ` <small>(${r.prob} %)</small>` : ''}${r.live ? ' <small title="Vom Spiel nachgefordert">(nachgef.)</small>' : ''}${detail ? ` <small>${detail}</small>` : ''}</span>`
     ).join('') + waterHtml;
 
@@ -1803,7 +1806,7 @@
       <div class="lst-h-grid">${grid || '<span class="lst-h-item lst-h-ok">Keine Fahrzeuganforderung</span>'}</div>
       ${engLines.length ? `<div class="lst-h-eng">${engLines.join('')}</div>` : ''}
       ${persHtml}
-      <div class="lst-h-foot">grün = reicht · blau = reicht mit Auswahl · rot = fehlt · gestrichelt = nur mit Wahrscheinlichkeit${unknown
+      <div class="lst-h-foot">grün = reicht · blau = reicht mit Auswahl · rot = fehlt · gestrichelt = nur mit Wahrscheinlichkeit · Feld anklicken = nächstes freies Fahrzeug wählen (Umschalt: alle fehlenden)${unknown
         ? ` · <span class="lst-h-err">${unknown} Fahrzeug(e) vor Ort/Anfahrt unbekannten Typs – nicht mitgezählt</span>` : ''}</div>`;
     if (box.__lstHtml !== html) { box.innerHTML = html; box.__lstHtml = html; }
   }
@@ -2138,6 +2141,41 @@
     });
   }
 
+  // Klick auf ein Feld im Einsatzhelfer: nächstes freies passendes Fahrzeug anhaken (auch bei "nur mit x % Wahrscheinlichkeit").
+  // Ist die Anforderung schon durch die eigene Auswahl gedeckt, nimmt der Klick ein gewähltes Fahrzeug wieder heraus.
+  // Umschalt+Klick: alle fehlenden dieser Art auf einmal. Gibt eine kurze Meldung zurück ('' = alles gut).
+  function chipPick(doc, help, idx, all) {
+    const r = allReqs(doc, help).reqs[idx];
+    if (!r || !r.attrs) return '';
+    const label = r.label || r.name;
+    const cands = () => [...doc.querySelectorAll('.vehicle_checkbox:not(:checked):not(:disabled)')]
+      .map(cb => ({ cb, attrs: attrsFromCheckbox(cb), dist: parseFloat(cb.getAttribute('data-distance')) || 999, trailer: cb.getAttribute('trailer') === '1', itw: isItwCheckbox(cb) }))
+      .filter(c => hasAny(c.attrs, r.attrs))
+      .sort((a, b) => (a.trailer - b.trailer) || (a.itw - b.itw) || (a.dist - b.dist));
+    const state0 = () => { const v = collectVehicles(doc); return { have: reqCount(r, v.onScene) + reqCount(r, v.driving), sel: reqCount(r, v.selected) }; };
+    let st = state0();
+    // Durch die eigene Auswahl gedeckt → ein gewähltes Fahrzeug (das am weitesten entfernte) wieder abwählen
+    if (!all && st.sel > 0 && st.have + st.sel >= r.n) {
+      const chosen = [...doc.querySelectorAll('.vehicle_checkbox:checked')]
+        .filter(cb => hasAny(attrsFromCheckbox(cb), r.attrs))
+        .sort((a, b) => (parseFloat(b.getAttribute('data-distance')) || 0) - (parseFloat(a.getAttribute('data-distance')) || 0));
+      if (chosen[0]) { chosen[0].click(); return ''; }
+    }
+    let picked = 0;
+    for (let guard = 0; guard < 80; guard++) {
+      st = state0();
+      if (all && st.have + st.sel >= r.n) break;
+      const pref = r.prefer ? cands().find(c => hasAny(c.attrs, r.prefer)) : null;
+      const c = pref || cands()[0];
+      if (!c) break;
+      c.cb.click(); picked++;
+      if (!all) break;
+    }
+    try { ensureTractives(doc); } catch (_) { /* egal */ }
+    if (!picked) return all && st.have + st.sel >= r.n ? '' : `${label}: keiner frei`;
+    return '';
+  }
+
   function selectMissing(doc, help) {
     try { return selectMissingInner(doc, help); } finally { try { ensureTractives(doc); } catch (_) { /* egal */ } }
   }
@@ -2355,6 +2393,15 @@
             if (n < 25) win.setTimeout(() => tick(n + 1), 200); else { box.__lstMsg = 'Weiteralarmieren-Liste konnte nicht geladen werden'; update(); }
           };
           tick(0);
+          return;
+        }
+        const chip = e.target.closest('[data-lst-chip]');
+        if (chip) {
+          e.preventDefault();
+          let msg = '';
+          try { msg = chipPick(doc, help, Number(chip.dataset.lstChip), !!e.shiftKey); } catch (err) { console.warn('[LSS-Leitstelle] Feld-Auswahl', err); }
+          box.__lstMsg = msg;
+          update();
           return;
         }
         if (e.target.closest('[data-lst-loadpers]')) { e.preventDefault(); loadPersonals().then(update); update(); return; }
