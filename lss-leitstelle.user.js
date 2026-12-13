@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         LSS Leitstellenansicht
 // @namespace    https://eihsing360.de/lss
-// @version      1.25.0
+// @version      1.25.1
 // @description  Leitstellenspiel.de als Leitstelle: zwei Fenster (#dispo + #karte), ein Bildschirm (#einzel) oder Handy (#handy), Gebäude-/Lehrgangsübersicht (#gebaeude). Einsatzhelfer mit Engpass-Warnung, KH-Betten, Fahrzeug-Benennung, Töne, zwei Designs.
 // @author       Matze
 // @match        https://www.leitstellenspiel.de/
@@ -38,7 +38,7 @@
     hospitalWarnFree: 2,           // KH-Anzeige wird orange, wenn nur noch so viele Betten frei sind
     vehicleRefreshMs: 120000,      // Vollabgleich Fahrzeuge (/api/vehicles)
     swColRefreshMs: 20000,         // Sprechwunsch-Spalte rechts im Funk: Abgleich mit dem Spiel alle 20 s
-    swColWidth: 32,                // Breite dieser Spalte (% der Funkleiste)
+    swColWidth: 45,                // Breite dieser Spalte (% der Funkleiste)
     buildingRefreshMs: 60000,      // Abgleich Gebäude (/api/buildings, u. a. Bettenbelegung der KH)
     hideNavbarInMap: true,         // Spiel-Menüleiste in Karte / 1 Bildschirm standardmäßig einklappen (Button "☰ Menü")
     compactBelow: 1700,            // Unter dieser Fensterbreite (px) wird die Kopfzeile kompakt (Laptop)
@@ -594,7 +594,7 @@
   #lst-sw-col { display:none; }
   body.lst-mode-dispo #radio_outer, body.lst-mode-einzel #radio_outer { flex-direction:row !important; }
   body.lst-mode-dispo #radio_outer > #radio, body.lst-mode-einzel #radio_outer > #radio { flex:1 1 0 !important; min-width:0 !important; }
-  body.lst-mode-dispo #lst-sw-col, body.lst-mode-einzel #lst-sw-col { display:flex; flex-direction:column; flex:0 0 ${CFG.swColWidth}%; min-width:220px; max-width:560px; min-height:0;
+  body.lst-mode-dispo #lst-sw-col, body.lst-mode-einzel #lst-sw-col { display:flex; flex-direction:column; flex:0 0 ${CFG.swColWidth}%; min-width:260px; max-width:1000px; min-height:0;
        box-sizing:border-box; border-left:2px solid #1f2d3a; background:#0f1a24; color:#cfd8dc; font:12px "Segoe UI", Arial, sans-serif; }
   body.lst-theme-klassisch #lst-sw-col { background:#f4f4f4; color:#222; border-left-color:#b0b0b0; }
   #lst-sw-col .lst-sw-head { flex:0 0 auto; padding:4px 8px; font-weight:700; background:#2b3947; color:#fff; }
