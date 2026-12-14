@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         LSS Leitstellenansicht
 // @namespace    https://eihsing360.de/lss
-// @version      1.25.1
+// @version      1.25.2
 // @description  Leitstellenspiel.de als Leitstelle: zwei Fenster (#dispo + #karte), ein Bildschirm (#einzel) oder Handy (#handy), Gebäude-/Lehrgangsübersicht (#gebaeude). Einsatzhelfer mit Engpass-Warnung, KH-Betten, Fahrzeug-Benennung, Töne, zwei Designs.
 // @author       Matze
 // @match        https://www.leitstellenspiel.de/
@@ -182,6 +182,9 @@
     { re: /orgl/i, attrs: ['kdow_orgl'], short: 'KdoW-OrgL' },
     { re: /^gkw|^gerätekraftwagen/i, attrs: ['gkw'], short: 'GKW' },
     { re: /mzkw|mzgw \(fgr n\)|mzgw fgr n/i, attrs: ['thw_mzkw', 'vt_41'], short: 'MzGW (FGr N)' },
+    // Typnummern: 101 Anh SwPu, 102 Anh 7 (dient ebenfalls als Schmutzwasserpumpe), 109 MzGW SB
+    { re: /schmutzwasserpumpe/i, attrs: ['vt_101', 'vt_102'], short: 'Schmutzwasserpumpen' },
+    { re: /mzgw sb|mzgw \(fgr sb\)/i, attrs: ['vt_109'], short: 'MzGW SB' },
     { re: /lkw k ?9/i, attrs: ['thw_lkw'], short: 'LKW K 9' },
     { re: /brmg/i, attrs: ['thw_brmg_r'], short: 'BRmG R' },
     { re: /\bdle\b/i, attrs: ['thw_dle'], short: 'Anh DLE' },
@@ -1734,7 +1737,7 @@
   }
   function hasAny(attrs, keys) { return !!attrs && keys.some(k => attrs[k] && attrs[k] !== '0'); }
 
-  const VT_ONLY_TYPES = new Set(['184', '41', '98', '95', '73', '125', '126', '128', '129', '178', '141', '138', '140', '176', '177']); // Typen, die der Helfer allein über die Typnummer erkennt
+  const VT_ONLY_TYPES = new Set(['184', '41', '98', '95', '73', '125', '126', '128', '129', '178', '141', '138', '140', '176', '177', '101', '102', '109']); // Typen, die der Helfer allein über die Typnummer erkennt
   function collectVehicles(doc) {
     const onScene = [], driving = [], selected = [];
     doc.querySelectorAll('#mission_vehicle_at_mission tbody tr, #mission_vehicle_driving tbody tr').forEach(tr => {
@@ -2138,7 +2141,7 @@
   }
 
   // Anhänger brauchen ihr Zugfahrzeug von derselben Wache – fehlt es in der Auswahl, wird das nächste passende dazugenommen
-  const TRAILER_TRACTIVE = { 178: [176], 141: [140, 138], 110: [41], 112: [122], 101: [123], 102: [123], 44: [41, 39, 45], 43: [42], 183: [181], 146: [145], 92: [93], 66: [65], 67: [65], 68: [65] };
+  const TRAILER_TRACTIVE = { 178: [176], 141: [140, 138], 110: [41], 112: [122], 101: [123, 100], 102: [123, 100], 44: [41, 39, 45], 43: [42], 183: [181], 146: [145], 92: [93], 66: [65], 67: [65], 68: [65] };
   // Fahrzeuge, die nur zusammen Sinn ergeben: Logistik-Verpflegung = LKW + Anhänger + MTW mit dem Rest des Trupps
   const COMPANIONS = { 176: [177], 178: [177] };
   function ensureTractives(doc) {
@@ -2152,14 +2155,24 @@
         if (pick) pick.click();
       });
     });
+    const claimed = new Set(); // jedes Zugfahrzeug zieht nur einen Anhänger
     all.filter(cb => cb.checked && TRAILER_TRACTIVE[cb.getAttribute('vehicle_type_id')]).forEach(tr => {
       const fixed = tr.getAttribute('tractive_vehicle_id');
-      if (fixed && fixed !== '0') { const f = doc.getElementById('vehicle_checkbox_' + fixed); if (f && !f.checked && !f.disabled) f.click(); return; }
+      if (fixed && fixed !== '0') {
+        const f = doc.getElementById('vehicle_checkbox_' + fixed);
+        if (f) { if (!f.checked && !f.disabled) f.click(); claimed.add(f); }
+        return;
+      }
       const types = TRAILER_TRACTIVE[tr.getAttribute('vehicle_type_id')].map(String);
-      const same = all.filter(cb => types.includes(cb.getAttribute('vehicle_type_id')) && bOf(cb) === bOf(tr));
-      if (same.some(cb => cb.checked)) return;
-      const pick = same.filter(cb => !cb.disabled).sort((a, z) => (parseFloat(a.getAttribute('data-distance')) || 999) - (parseFloat(z.getAttribute('data-distance')) || 999))[0];
-      if (pick) pick.click();
+      const same = all.filter(cb => types.includes(cb.getAttribute('vehicle_type_id')) && bOf(cb) === bOf(tr) && !claimed.has(cb));
+      let tractor = same.find(cb => cb.checked);
+      if (!tractor) {
+        // Reihenfolge der Typliste = Vorrang (z. B. LKW 7 vor MLW 4), dann Entfernung
+        const rank = cb => types.indexOf(cb.getAttribute('vehicle_type_id'));
+        tractor = same.filter(cb => !cb.disabled).sort((a, z) => (rank(a) - rank(z)) || ((parseFloat(a.getAttribute('data-distance')) || 999) - (parseFloat(z.getAttribute('data-distance')) || 999)))[0];
+        if (tractor) tractor.click();
+      }
+      if (tractor) claimed.add(tractor);
     });
   }
 
