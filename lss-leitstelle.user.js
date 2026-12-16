@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         LSS Leitstellenansicht
 // @namespace    https://eihsing360.de/lss
-// @version      1.26.1
+// @version      1.27.0
 // @description  Leitstellenspiel.de als Leitstelle: zwei Fenster (#dispo + #karte), ein Bildschirm (#einzel) oder Handy (#handy), Gebäude-/Lehrgangsübersicht (#gebaeude). Einsatzhelfer mit Engpass-Warnung, KH-Betten, Fahrzeug-Benennung, Töne, zwei Designs.
 // @author       Matze
 // @match        https://www.leitstellenspiel.de/
@@ -22,6 +22,46 @@
   // ===========================================================================
   // PC-App (Electron): Lautstärke, Nachtruhe und Windows-Benachrichtigungen kommen von dort
   const APP = (window.lssApp && typeof window.lssApp.notify === 'function') ? window.lssApp : null;
+
+  // ===========================================================================
+  // Selbst-Update: Die Apps laden das Skript nur beim Programmstart. Über das Einstellungsmenü holt sich das
+  // Skript eine neuere Fassung von GitHub, merkt sie sich und startet sie beim nächsten Laden statt der eingebauten.
+  // Rückfall: stürzt die neue Fassung ab, wird sie übersprungen und die eingebaute läuft.
+  // ===========================================================================
+  const SELF_VERSION = '1.27.0';   // muss mit @version oben übereinstimmen
+  const UPD = { code: 'lst-upd-code', ver: 'lst-upd-ver', fail: 'lst-upd-fail', bad: 'lst-upd-bad',
+    url: 'https://raw.githubusercontent.com/Matze441984/lss-leitstelle/main/lss-leitstelle.user.js' };
+  function lsGet(k) { try { return localStorage.getItem(k); } catch (_) { return null; } }
+  function lsSet(k, v) { try { localStorage.setItem(k, v); return true; } catch (_) { return false; } }
+  function lsDel(k) { try { localStorage.removeItem(k); } catch (_) { /* egal */ } }
+  function cmpVer(a, b) {
+    const pa = String(a).split('.').map(Number), pb = String(b).split('.').map(Number);
+    for (let i = 0; i < 3; i++) { const d = (pa[i] || 0) - (pb[i] || 0); if (d) return d > 0 ? 1 : -1; }
+    return 0;
+  }
+  let runningFromUpdate = false;
+  function trySelfUpdate() {
+    if (window.__lstSelfRun) {                      // wir sind die nachgeladene Fassung
+      runningFromUpdate = true;
+      setTimeout(() => lsDel(UPD.fail), 15000);     // 15 s ohne Absturz = in Ordnung
+      return false;
+    }
+    const v = lsGet(UPD.ver), code = lsGet(UPD.code);
+    if (!v || !code) return false;
+    if (cmpVer(v, SELF_VERSION) <= 0) { lsDel(UPD.code); lsDel(UPD.ver); return false; }   // eingebaute Fassung ist gleich oder neuer
+    if (lsGet(UPD.bad) === v) return false;
+    const fails = Number(lsGet(UPD.fail) || 0);
+    if (fails >= 3) { lsSet(UPD.bad, v); lsDel(UPD.fail); return false; }
+    lsSet(UPD.fail, String(fails + 1));
+    try { window.__lstSelfRun = v; (0, eval)(code); return true; }
+    catch (err) {
+      console.warn('[LSS-Leitstelle] Update ' + v + ' fehlgeschlagen, eingebaute Fassung wird genutzt', err);
+      lsSet(UPD.bad, v); lsDel(UPD.fail); window.__lstSelfRun = 0;
+      try { location.reload(); } catch (_) { /* egal */ }
+      return true;                                  // saubere Seite nach dem Neuladen
+    }
+  }
+  if (document.getElementById('map_outer') && document.getElementById('missions_outer') && trySelfUpdate()) return;
 
   const CFG = {
     barHeight: 38,                 // Höhe der Kopfzeile (px)
@@ -1351,10 +1391,34 @@
   settingsEl.id = 'lst-settings';
   document.body.appendChild(settingsEl);
   settingsEl.addEventListener('click', e => { if (e.target === settingsEl) settingsEl.classList.remove('lst-open'); });
+  const updInfo = { latest: null, text: null, status: 'noch nicht geprüft' };
   function toggleSettings() {
     if (settingsEl.classList.contains('lst-open')) { settingsEl.classList.remove('lst-open'); return; }
     renderSettings();
     settingsEl.classList.add('lst-open');
+    checkUpdate();
+  }
+  async function checkUpdate() {
+    updInfo.status = 'prüfe …'; renderSettings();
+    try {
+      const r = await fetch(UPD.url + '?t=' + Date.now(), { cache: 'no-store' });
+      if (!r.ok) throw new Error('HTTP ' + r.status);
+      const text = await r.text();
+      const m = text.match(/@version\s+(\d+\.\d+\.\d+)/);
+      if (!m || !text.includes('==UserScript==')) throw new Error('keine gültige Fassung');
+      updInfo.latest = m[1]; updInfo.text = text;
+      updInfo.status = cmpVer(m[1], SELF_VERSION) > 0 ? 'neue Version verfügbar' : 'du bist aktuell ✓';
+    } catch (err) { updInfo.status = 'Prüfung nicht möglich (' + (err && err.message ? err.message : 'Fehler') + ')'; }
+    if (settingsEl.classList.contains('lst-open')) renderSettings();
+  }
+  function loadUpdate() {
+    const t = updInfo.text;
+    if (!t || !updInfo.latest || cmpVer(updInfo.latest, SELF_VERSION) <= 0) return;
+    try { new Function(t); } catch (err) { updInfo.status = 'Fassung fehlerhaft – nicht installiert'; renderSettings(); return; }
+    if (!lsSet(UPD.code, t)) { updInfo.status = 'Speichern nicht möglich (Speicher voll)'; renderSettings(); return; }
+    lsSet(UPD.ver, updInfo.latest); lsDel(UPD.bad); lsDel(UPD.fail);
+    updInfo.status = 'gespeichert – lade neu …'; renderSettings();
+    setTimeout(() => location.reload(), 400);
   }
   function renderSettings() {
     const seg = (items, cur, act) => `<div class="lst-s-seg">${items.map(([v, t]) => `<button type="button" class="${String(cur) === String(v) ? 'lst-on' : ''}" data-act="${act}" data-v="${v}">${t}</button>`).join('')}</div>`;
@@ -1370,6 +1434,15 @@
       <div class="lst-s-row"><span>Grüne Erfolgsmeldung<div class="lst-s-hint">„… wurden erfolgreich informiert“ nach dem Alarmieren. Fehlermeldungen bleiben immer sichtbar.</div></span>${seg([['0', 'Zeigen'], ['1', 'Ausblenden']], hideOkOn() ? '1' : '0', 'hideok')}</div>
       <h4>Design</h4>
       <div class="lst-s-row"><span>Aussehen</span>${seg([['leitstelle', 'Leitstelle'], ['klassisch', 'Klassisch']], state.theme, 'theme')}</div>
+      <h4>Version</h4>
+      <div class="lst-s-row"><span>Läuft<div class="lst-s-hint">${runningFromUpdate ? 'nachgeladenes Update' : 'eingebaute Fassung'}</div></span><b>${SELF_VERSION}</b></div>
+      <div class="lst-s-row"><span>Neueste auf GitHub<div class="lst-s-hint">${esc(updInfo.status)}</div></span><b>${updInfo.latest ? esc(updInfo.latest) : '–'}</b></div>
+      <div class="lst-s-row" style="flex-wrap:wrap;justify-content:flex-end">
+        <button type="button" data-act="upd:check">🔍 Prüfen</button>
+        ${updInfo.latest && cmpVer(updInfo.latest, SELF_VERSION) > 0 ? '<button type="button" class="lst-on" data-act="upd:load">⬇️ Update laden</button>' : ''}
+        ${runningFromUpdate ? '<button type="button" data-act="upd:reset">↩︎ Eingebaute Fassung</button>' : ''}
+        <button type="button" data-act="reload">🔄 Neu laden</button>
+      </div>
     </div>`;
   }
   settingsEl.addEventListener('click', e => {
@@ -1379,6 +1452,13 @@
     const v = b.dataset.v;
     if (act === 'close') { settingsEl.classList.remove('lst-open'); return; }
     if (act === 'test') { playTone(arg, true); return; }
+    if (act === 'reload') { location.reload(); return; }
+    if (act === 'upd') {
+      if (arg === 'check') checkUpdate();
+      else if (arg === 'load') loadUpdate();
+      else if (arg === 'reset') { lsDel(UPD.code); lsDel(UPD.ver); lsDel(UPD.fail); lsDel(UPD.bad); location.reload(); }
+      return;
+    }
     if (act === 'vol') { state.soundIdx = Number(v); safeSet(KEYS.sound, String(state.soundIdx)); updateSoundBtn(); if (state.soundIdx > 0) playTone('verband', true); }
     else if (act === 'kind') safeSet('lst-snd-' + arg, v);
     else if (act === 'gmute') { safeSet('lst-gamemute', v); applyGameMute(); updateGmuteBtn(); }
