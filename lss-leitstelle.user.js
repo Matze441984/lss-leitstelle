@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         LSS Leitstellenansicht
 // @namespace    https://eihsing360.de/lss
-// @version      1.25.2
+// @version      1.26.0
 // @description  Leitstellenspiel.de als Leitstelle: zwei Fenster (#dispo + #karte), ein Bildschirm (#einzel) oder Handy (#handy), Gebäude-/Lehrgangsübersicht (#gebaeude). Einsatzhelfer mit Engpass-Warnung, KH-Betten, Fahrzeug-Benennung, Töne, zwei Designs.
 // @author       Matze
 // @match        https://www.leitstellenspiel.de/
@@ -427,6 +427,18 @@
   body.lst-mode-handy #lst-counts { order:99; flex:0 0 100% !important; overflow-x:auto; overflow-y:hidden; white-space:nowrap; }
   body.lst-mode-handy #lst-bar .lst-spacer { display:block !important; flex:1 1 auto; }
   #lst-sprechbar { display:none; }
+  body.lst-in-app #lst-btn-settings { display:none !important; }
+  #lst-settings { display:none; position:fixed; inset:0; z-index:10100; background:rgba(0,0,0,.6); align-items:flex-start; justify-content:center; overflow:auto; }
+  #lst-settings.lst-open { display:flex; }
+  #lst-settings .lst-s-box { background:#121c26; color:#e0e6ea; border:1px solid #2c3e50; border-radius:10px; width:min(480px, 96vw); margin:max(8px, 2vh) auto; padding:12px 14px 14px; font:15px "Segoe UI", Arial, sans-serif; box-sizing:border-box; }
+  #lst-settings h3 { margin:0 0 6px; font-size:18px; color:#ffb300; display:flex; align-items:center; justify-content:space-between; }
+  #lst-settings h4 { margin:14px 0 4px; font-size:12px; letter-spacing:.6px; text-transform:uppercase; color:#90a4ae; }
+  #lst-settings .lst-s-row { display:flex; align-items:center; justify-content:space-between; gap:10px; padding:8px 0; border-bottom:1px solid #1f2d3a; min-height:36px; }
+  #lst-settings .lst-s-row:last-child { border-bottom:0; }
+  #lst-settings .lst-s-seg { display:flex; gap:4px; }
+  #lst-settings button { background:#1f2d3a; color:#e0e6ea; border:1px solid #2c3e50; border-radius:6px; padding:6px 10px; font:inherit; min-height:34px; }
+  #lst-settings button.lst-on { background:#ffb300; color:#111; border-color:#ffb300; font-weight:700; }
+  #lst-settings .lst-s-hint { font-size:12px; color:#78909c; margin-top:2px; }
   body.lst-mode-handy.lst-has-s5 { --lst-sb:46px; }
   body.lst-mode-handy.lst-has-s5 #lst-sprechbar { display:flex; position:fixed; left:0; right:0; bottom:var(--lst-tabs); height:var(--lst-sb); z-index:10065;
        align-items:center; justify-content:center; gap:8px; background:#c62828; color:#fff; font:700 15px "Segoe UI", Arial, sans-serif;
@@ -885,6 +897,7 @@
     <button type="button" id="lst-btn-build" title="Neues Gebäude bauen (Bau-Fenster des Spiels über der Karte)" data-long="🏗 Bauen" data-short="🏗">🏗 Bauen</button>
     <button type="button" id="lst-open-other" title="Zweites Fenster mit der anderen Ansicht öffnen">2. Fenster</button>
     <button type="button" id="lst-theme-btn" title="Design umschalten"></button>
+    <button type="button" id="lst-btn-settings" title="Einstellungen: Töne, Spiel-Ton, Meldungen">⚙️</button>
     <button type="button" id="lst-btn-app" style="display:none" title="App-Menü: Einstellungen, Ansicht, Ton, Zusammenfassung, Notizen, Account" data-long="⚙️ App" data-short="⚙️">⚙️ App</button>
     <span class="lst-sep"></span>
     <button type="button" data-lst-mode="dispo" title="Einsatzliste, Alarmierung, Funk">Dispo</button>
@@ -1227,6 +1240,8 @@
       } catch (_) { flashBtn(btn, 'Fehler'); }
     } else if (btn.id === 'lst-btn-build') {
       toggleBuild(!state.buildOpen);
+    } else if (btn.id === 'lst-btn-settings') {
+      toggleSettings();
     } else if (btn.id === 'lst-btn-app') {
       if (APP && APP.menu) { const r = btn.getBoundingClientRect(); APP.menu(Math.round(r.left), Math.round(r.bottom)); }
     } else if (btn.id === 'lst-theme-btn') {
@@ -1311,6 +1326,67 @@
   });
 
   // ===========================================================================
+  // Einstellungen (Menü ⚙️): alles in localStorage, gilt in Browser, Handy-App und PC-App
+  // ===========================================================================
+  const TONE_KINDS = [
+    ['notfall', 'Neuer Einsatz'], ['sprechwunsch', 'Sprechwunsch'], ['verband', 'Verbands-Einsatz'],
+    ['ktp', 'Krankentransport'], ['wecker', 'Erinnerung (Lehrgang/Ausbau)'],
+  ];
+  function toneKindOn(kind) { return safeGet('lst-snd-' + kind) !== '0'; }
+  // Grüne Erfolgsmeldung ("… wurden erfolgreich informiert"): Standard am Handy ausgeblendet
+  function hideOkOn() { const v = safeGet('lst-hide-ok'); return v === null ? state.mode === 'handy' : v === '1'; }
+  function hideOkAlerts(doc) {
+    if (!doc || !hideOkOn()) return;
+    try { doc.querySelectorAll('.alert-success').forEach(el => { if (/erfolgreich informiert/i.test(el.textContent) && el.style.display !== 'none') el.style.display = 'none'; }); } catch (_) { /* egal */ }
+  }
+  function hideOkEverywhere() {
+    if (!hideOkOn()) return;
+    hideOkAlerts(document);
+    document.querySelectorAll('#lightbox_box iframe').forEach(f => { try { hideOkAlerts(f.contentDocument); } catch (_) { /* egal */ } });
+  }
+  setInterval(hideOkEverywhere, 700);
+
+  const settingsEl = document.createElement('div');
+  settingsEl.id = 'lst-settings';
+  document.body.appendChild(settingsEl);
+  settingsEl.addEventListener('click', e => { if (e.target === settingsEl) settingsEl.classList.remove('lst-open'); });
+  function toggleSettings() {
+    if (settingsEl.classList.contains('lst-open')) { settingsEl.classList.remove('lst-open'); return; }
+    renderSettings();
+    settingsEl.classList.add('lst-open');
+  }
+  function renderSettings() {
+    const seg = (items, cur, act) => `<div class="lst-s-seg">${items.map(([v, t]) => `<button type="button" class="${String(cur) === String(v) ? 'lst-on' : ''}" data-act="${act}" data-v="${v}">${t}</button>`).join('')}</div>`;
+    const onoff = (on, act) => seg([['1', 'An'], ['0', 'Aus']], on ? '1' : '0', act);
+    settingsEl.innerHTML = `<div class="lst-s-box">
+      <h3>⚙️ Einstellungen <button type="button" data-act="close">✕</button></h3>
+      <h4>Töne dieses Skripts</h4>
+      <div class="lst-s-row"><span>Lautstärke</span>${seg([[0, '🔕 Aus'], [1, '🔉 Leise'], [2, '🔊 Laut']], state.soundIdx, 'vol')}</div>
+      ${TONE_KINDS.map(([k, t]) => `<div class="lst-s-row"><span>${t}</span><span style="display:flex;gap:6px">${onoff(toneKindOn(k), 'kind:' + k)}<button type="button" data-act="test:${k}" title="Testton">▶</button></span></div>`).join('')}
+      <h4>Originaltöne des Spiels</h4>
+      <div class="lst-s-row"><span>Spiel-Töne<div class="lst-s-hint">Sprechwunsch, Funk, Gong des Spiels</div></span>${seg([['0', 'An'], ['1', 'Stumm']], gameMuted() ? '1' : '0', 'gmute')}</div>
+      <h4>Meldungen</h4>
+      <div class="lst-s-row"><span>Grüne Erfolgsmeldung<div class="lst-s-hint">„… wurden erfolgreich informiert“ nach dem Alarmieren. Fehlermeldungen bleiben immer sichtbar.</div></span>${seg([['0', 'Zeigen'], ['1', 'Ausblenden']], hideOkOn() ? '1' : '0', 'hideok')}</div>
+      <h4>Design</h4>
+      <div class="lst-s-row"><span>Aussehen</span>${seg([['leitstelle', 'Leitstelle'], ['klassisch', 'Klassisch']], state.theme, 'theme')}</div>
+    </div>`;
+  }
+  settingsEl.addEventListener('click', e => {
+    const b = e.target.closest('button[data-act]');
+    if (!b) return;
+    const [act, arg] = b.dataset.act.split(':');
+    const v = b.dataset.v;
+    if (act === 'close') { settingsEl.classList.remove('lst-open'); return; }
+    if (act === 'test') { playTone(arg, true); return; }
+    if (act === 'vol') { state.soundIdx = Number(v); safeSet(KEYS.sound, String(state.soundIdx)); updateSoundBtn(); if (state.soundIdx > 0) playTone('verband', true); }
+    else if (act === 'kind') safeSet('lst-snd-' + arg, v);
+    else if (act === 'gmute') { safeSet('lst-gamemute', v); applyGameMute(); updateGmuteBtn(); }
+    else if (act === 'hideok') { safeSet('lst-hide-ok', v); hideOkEverywhere(); }
+    else if (act === 'theme') { state.theme = v; safeSet(KEYS.theme, v); applyTheme(); }
+    renderSettings();
+  });
+
+  // ===========================================================================
   // Töne (WebAudio, keine Dateien)
   // ===========================================================================
   let audioCtx = null;
@@ -1376,7 +1452,8 @@
     ktp: [[440, 0, .18]],
     wecker: [[784, 0, .12], [988, .16, .12], [1175, .32, .2]],
   };
-  function playTone(kind) {
+  function playTone(kind, preview) {
+    if (!preview && !toneKindOn(kind)) return;
     const vol = (CFG.soundLevels[state.soundIdx] || 0) * (APP ? APP.volume(kind) : 1);
     if (!vol || !TONES[kind]) return;
     const now = Date.now();
@@ -1564,6 +1641,7 @@
     let doc;
     try { doc = ifr.contentDocument; } catch (_) { return; }
     if (!doc || !doc.head || !doc.body) return;
+    hideOkAlerts(doc);
     const dark = !!state.mode && state.theme === 'leitstelle';
     // Dunkles Design
     let s = doc.getElementById('lst-iframe-style');
