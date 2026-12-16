@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         LSS Leitstellenansicht
 // @namespace    https://eihsing360.de/lss
-// @version      1.26.0
+// @version      1.26.1
 // @description  Leitstellenspiel.de als Leitstelle: zwei Fenster (#dispo + #karte), ein Bildschirm (#einzel) oder Handy (#handy), Gebäude-/Lehrgangsübersicht (#gebaeude). Einsatzhelfer mit Engpass-Warnung, KH-Betten, Fahrzeug-Benennung, Töne, zwei Designs.
 // @author       Matze
 // @match        https://www.leitstellenspiel.de/
@@ -449,6 +449,7 @@
   body.lst-mode-handy #lst-btn-stations, body.lst-mode-handy #lst-btn-home, body.lst-mode-handy #lst-btn-sethome,
   body.lst-mode-handy #lst-btn-cov, body.lst-mode-handy #lst-btn-build { display:none !important; }
   body.lst-mode-handy #lst-btn-nav { display:inline-block !important; }
+  body.lst-mode-handy #lst-theme-btn { display:none !important; } /* Design steht im ⚙️-Menü, sonst bricht die Kopfzeile um */
   body.lst-mode-handy #lst-bar .lst-clock { font-size:15px; letter-spacing:0; flex:0 0 auto; }
   body.lst-mode-handy #lst-counts { flex:1 1 auto; min-width:0; overflow-x:auto; white-space:nowrap; scrollbar-width:none; font-size:12px; }
   body.lst-mode-handy #lst-counts::-webkit-scrollbar { display:none; }
