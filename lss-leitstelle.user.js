@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         LSS Leitstellenansicht
 // @namespace    https://eihsing360.de/lss
-// @version      1.27.0
+// @version      1.27.1
 // @description  Leitstellenspiel.de als Leitstelle: zwei Fenster (#dispo + #karte), ein Bildschirm (#einzel) oder Handy (#handy), Gebäude-/Lehrgangsübersicht (#gebaeude). Einsatzhelfer mit Engpass-Warnung, KH-Betten, Fahrzeug-Benennung, Töne, zwei Designs.
 // @author       Matze
 // @match        https://www.leitstellenspiel.de/
@@ -28,7 +28,7 @@
   // Skript eine neuere Fassung von GitHub, merkt sie sich und startet sie beim nächsten Laden statt der eingebauten.
   // Rückfall: stürzt die neue Fassung ab, wird sie übersprungen und die eingebaute läuft.
   // ===========================================================================
-  const SELF_VERSION = '1.27.0';   // muss mit @version oben übereinstimmen
+  const SELF_VERSION = '1.27.1';   // muss mit @version oben übereinstimmen
   const UPD = { code: 'lst-upd-code', ver: 'lst-upd-ver', fail: 'lst-upd-fail', bad: 'lst-upd-bad',
     url: 'https://raw.githubusercontent.com/Matze441984/lss-leitstelle/main/lss-leitstelle.user.js' };
   function lsGet(k) { try { return localStorage.getItem(k); } catch (_) { return null; } }
@@ -225,6 +225,10 @@
     // Typnummern: 101 Anh SwPu, 102 Anh 7 (dient ebenfalls als Schmutzwasserpumpe), 109 MzGW SB
     { re: /schmutzwasserpumpe/i, attrs: ['vt_101', 'vt_102'], short: 'Schmutzwasserpumpen' },
     { re: /mzgw sb|mzgw \(fgr sb\)/i, attrs: ['vt_109'], short: 'MzGW SB' },
+    // Brückenbau: 181 MzGW (FGr BrB), 182 Mobilkran, 183 Anh Plattform (FGr BrB)
+    { re: /mzgw \(fgr brb\)|mzgw fgr brb|mzgw brb/i, attrs: ['vt_181'], short: 'MzGW BrB' },
+    { re: /mobilkran/i, attrs: ['vt_182'], short: 'Mobilkran' },
+    { re: /anh(änger)? plattform|plattform \(fgr brb\)|plattformanhänger/i, attrs: ['vt_183'], short: 'Anh Plattform' },
     { re: /lkw k ?9/i, attrs: ['thw_lkw'], short: 'LKW K 9' },
     { re: /brmg/i, attrs: ['thw_brmg_r'], short: 'BRmG R' },
     { re: /\bdle\b/i, attrs: ['thw_dle'], short: 'Anh DLE' },
@@ -1896,7 +1900,7 @@
   }
   function hasAny(attrs, keys) { return !!attrs && keys.some(k => attrs[k] && attrs[k] !== '0'); }
 
-  const VT_ONLY_TYPES = new Set(['184', '41', '98', '95', '73', '125', '126', '128', '129', '178', '141', '138', '140', '176', '177', '101', '102', '109']); // Typen, die der Helfer allein über die Typnummer erkennt
+  const VT_ONLY_TYPES = new Set(['184', '41', '98', '95', '73', '125', '126', '128', '129', '178', '141', '138', '140', '176', '177', '101', '102', '109', '181', '182', '183']); // Typen, die der Helfer allein über die Typnummer erkennt
   function collectVehicles(doc) {
     const onScene = [], driving = [], selected = [];
     doc.querySelectorAll('#mission_vehicle_at_mission tbody tr, #mission_vehicle_driving tbody tr').forEach(tr => {
