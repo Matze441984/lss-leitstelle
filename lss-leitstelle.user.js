@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         LSS Leitstellenansicht
 // @namespace    https://eihsing360.de/lss
-// @version      1.27.1
+// @version      1.28.0
 // @description  Leitstellenspiel.de als Leitstelle: zwei Fenster (#dispo + #karte), ein Bildschirm (#einzel) oder Handy (#handy), Gebäude-/Lehrgangsübersicht (#gebaeude). Einsatzhelfer mit Engpass-Warnung, KH-Betten, Fahrzeug-Benennung, Töne, zwei Designs.
 // @author       Matze
 // @match        https://www.leitstellenspiel.de/
@@ -28,7 +28,7 @@
   // Skript eine neuere Fassung von GitHub, merkt sie sich und startet sie beim nächsten Laden statt der eingebauten.
   // Rückfall: stürzt die neue Fassung ab, wird sie übersprungen und die eingebaute läuft.
   // ===========================================================================
-  const SELF_VERSION = '1.27.1';   // muss mit @version oben übereinstimmen
+  const SELF_VERSION = '1.28.0';   // muss mit @version oben übereinstimmen
   const UPD = { code: 'lst-upd-code', ver: 'lst-upd-ver', fail: 'lst-upd-fail', bad: 'lst-upd-bad',
     url: 'https://raw.githubusercontent.com/Matze441984/lss-leitstelle/main/lss-leitstelle.user.js' };
   function lsGet(k) { try { return localStorage.getItem(k); } catch (_) { return null; } }
@@ -308,6 +308,8 @@
   };
   if (!(state.soundIdx >= 0 && state.soundIdx < CFG.soundLevels.length)) state.soundIdx = 1;
 
+  // Höchstentfernung für die automatische Fahrzeugwahl des Einsatzhelfers (km, 0 = keine Grenze)
+  function maxDistKm() { const r = safeGet('lst-maxdist'); const v = Number(r); return r === null || r === '' || isNaN(v) ? 15 : v; }
   function safeGet(k) { try { return localStorage.getItem(k); } catch (_) { return null; } }
   function safeSet(k, v) { try { localStorage.setItem(k, v); } catch (_) { /* egal */ } }
   function loadJson(k, def) { try { return JSON.parse(safeGet(k)) || def; } catch (_) { return def; } }
@@ -1434,6 +1436,8 @@
       ${TONE_KINDS.map(([k, t]) => `<div class="lst-s-row"><span>${t}</span><span style="display:flex;gap:6px">${onoff(toneKindOn(k), 'kind:' + k)}<button type="button" data-act="test:${k}" title="Testton">▶</button></span></div>`).join('')}
       <h4>Originaltöne des Spiels</h4>
       <div class="lst-s-row"><span>Spiel-Töne<div class="lst-s-hint">Sprechwunsch, Funk, Gong des Spiels</div></span>${seg([['0', 'An'], ['1', 'Stumm']], gameMuted() ? '1' : '0', 'gmute')}</div>
+      <h4>Einsatzhelfer</h4>
+      <div class="lst-s-row"><span>Höchstentfernung<div class="lst-s-hint">Weiter entfernte Fahrzeuge wählt der Helfer nicht automatisch. Du siehst „fehlt … nächster frei x km“ und kannst sie von Hand anklicken.</div></span>${seg([['10', '10 km'], ['15', '15 km'], ['20', '20 km'], ['30', '30 km'], ['50', '50 km'], ['0', 'Aus']], String(maxDistKm()), 'maxdist')}</div>
       <h4>Meldungen</h4>
       <div class="lst-s-row"><span>Grüne Erfolgsmeldung<div class="lst-s-hint">„… wurden erfolgreich informiert“ nach dem Alarmieren. Fehlermeldungen bleiben immer sichtbar.</div></span>${seg([['0', 'Zeigen'], ['1', 'Ausblenden']], hideOkOn() ? '1' : '0', 'hideok')}</div>
       <h4>Design</h4>
@@ -1466,6 +1470,7 @@
     if (act === 'vol') { state.soundIdx = Number(v); safeSet(KEYS.sound, String(state.soundIdx)); updateSoundBtn(); if (state.soundIdx > 0) playTone('verband', true); }
     else if (act === 'kind') safeSet('lst-snd-' + arg, v);
     else if (act === 'gmute') { safeSet('lst-gamemute', v); applyGameMute(); updateGmuteBtn(); }
+    else if (act === 'maxdist') safeSet('lst-maxdist', v);
     else if (act === 'hideok') { safeSet('lst-hide-ok', v); hideOkEverywhere(); }
     else if (act === 'theme') { state.theme = v; safeSet(KEYS.theme, v); applyTheme(); }
     renderSettings();
@@ -2379,10 +2384,14 @@
   }
   function selectMissingInner(doc, help) {
     const usable = allReqs(doc, help).reqs.filter(r => r.attrs && !(r.prob && r.prob < 50));
-    const free = () => [...doc.querySelectorAll('.vehicle_checkbox:not(:checked):not(:disabled)')]
-      .map(cb => ({ cb, attrs: attrsFromCheckbox(cb), dist: parseFloat(cb.getAttribute('data-distance')) || 999, trailer: cb.getAttribute('trailer') === '1', itw: isItwCheckbox(cb) }))
+    const limit = maxDistKm();
+    const freeAll = () => [...doc.querySelectorAll('.vehicle_checkbox:not(:checked):not(:disabled)')]
+      .map(cb => ({ cb, attrs: attrsFromCheckbox(cb), dist: parseFloat(cb.getAttribute('data-distance')) || 999, known: !isNaN(parseFloat(cb.getAttribute('data-distance'))), trailer: cb.getAttribute('trailer') === '1', itw: isItwCheckbox(cb) }))
       .sort((a, b) => (a.trailer - b.trailer) || (a.itw - b.itw) || (a.dist - b.dist)); // erst Fahrzeuge, ITW zuletzt (für Intensivverlegungen frei halten), dann Anhänger/AB
+    // Höchstentfernung: zu weit entfernte Fahrzeuge werden nicht automatisch gewählt (unbekannte Entfernung bleibt erlaubt)
+    const free = () => freeAll().filter(c => !limit || !c.known || c.dist <= limit);
     const notAvailable = new Set();
+    const farInfo = new Map();
     for (let guard = 0; guard < 60; guard++) {
       const v = collectVehicles(doc);
       const count = (r, list) => reqCount(r, list);
@@ -2397,7 +2406,12 @@
         const cand = pref || (open.wt && remaining >= 3 && free().find(c => isGrtw(c) && hasAny(c.attrs, open.attrs)))
           || free().find(c => hasAny(c.attrs, open.attrs) && !(open.wt && isGrtw(c) && remaining < 3))
           || free().find(c => hasAny(c.attrs, open.attrs));
-        if (cand) cand.cb.click(); else notAvailable.add(open);
+        if (cand) cand.cb.click();
+        else {
+          notAvailable.add(open);
+          const far = limit ? freeAll().find(c => c.known && c.dist > limit && hasAny(c.attrs, open.attrs)) : null;
+          if (far) farInfo.set(open, 'nächster frei ' + String(Math.round(far.dist * 10) / 10).replace('.', ',') + ' km');
+        }
         continue;
       }
       // Wasser auffüllen
@@ -2413,7 +2427,7 @@
       }
       break;
     }
-    return [...notAvailable].map(r => r.label);
+    return [...notAvailable].map(r => r.label + (farInfo.has(r) ? ' (' + farInfo.get(r) + ')' : ''));
   }
 
   // ---------- THW-Fachgruppen als Ganzes alarmieren (alle Fahrzeuge der Gruppe von EINER Wache) ----------
