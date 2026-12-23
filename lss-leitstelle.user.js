@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         LSS Leitstellenansicht
 // @namespace    https://eihsing360.de/lss
-// @version      1.28.0
+// @version      1.28.1
 // @description  Leitstellenspiel.de als Leitstelle: zwei Fenster (#dispo + #karte), ein Bildschirm (#einzel) oder Handy (#handy), Gebäude-/Lehrgangsübersicht (#gebaeude). Einsatzhelfer mit Engpass-Warnung, KH-Betten, Fahrzeug-Benennung, Töne, zwei Designs.
 // @author       Matze
 // @match        https://www.leitstellenspiel.de/
@@ -28,7 +28,7 @@
   // Skript eine neuere Fassung von GitHub, merkt sie sich und startet sie beim nächsten Laden statt der eingebauten.
   // Rückfall: stürzt die neue Fassung ab, wird sie übersprungen und die eingebaute läuft.
   // ===========================================================================
-  const SELF_VERSION = '1.28.0';   // muss mit @version oben übereinstimmen
+  const SELF_VERSION = '1.28.1';   // muss mit @version oben übereinstimmen
   const UPD = { code: 'lst-upd-code', ver: 'lst-upd-ver', fail: 'lst-upd-fail', bad: 'lst-upd-bad',
     url: 'https://raw.githubusercontent.com/Matze441984/lss-leitstelle/main/lss-leitstelle.user.js' };
   function lsGet(k) { try { return localStorage.getItem(k); } catch (_) { return null; } }
@@ -215,6 +215,7 @@
     { re: /^lebefkw/i, attrs: ['lebefkw'], short: 'leBefKw' },
     { re: /^gefkw/i, attrs: ['gefkw'], short: 'GefKw' },
     { re: /^wasserwerfer/i, attrs: ['wasserwerfer'], short: 'WaWe' },
+    { re: /^dhufükw|^diensthundeführer/i, attrs: ['k9', 'vt_94'], short: 'DHuFüKW' },
     { re: /^rtw/i, attrs: ['rtw'], short: 'RTW' },
     { re: /^ktw/i, attrs: ['ktw'], short: 'KTW' },
     { re: /^nef/i, attrs: ['nef'], short: 'NEF' },
@@ -227,7 +228,7 @@
     { re: /mzgw sb|mzgw \(fgr sb\)/i, attrs: ['vt_109'], short: 'MzGW SB' },
     // Brückenbau: 181 MzGW (FGr BrB), 182 Mobilkran, 183 Anh Plattform (FGr BrB)
     { re: /mzgw \(fgr brb\)|mzgw fgr brb|mzgw brb/i, attrs: ['vt_181'], short: 'MzGW BrB' },
-    { re: /mobilkran/i, attrs: ['vt_182'], short: 'Mobilkran' },
+    { re: /mobilkr[aä]n/i, attrs: ['vt_182'], short: 'Mobilkran' },
     { re: /anh(änger)? plattform|plattform \(fgr brb\)|plattformanhänger/i, attrs: ['vt_183'], short: 'Anh Plattform' },
     { re: /lkw k ?9/i, attrs: ['thw_lkw'], short: 'LKW K 9' },
     { re: /brmg/i, attrs: ['thw_brmg_r'], short: 'BRmG R' },
@@ -276,6 +277,7 @@
     84: { ulf: 1, wasser_amount: 5000 },                                              // ULF mit Löscharm
     85: { tm50: 1, dlk_or_tm50: 1 },                                                  // TM 50
     86: { turboloescher: 1 },                                                         // Turbolöscher
+    94: { k9: 1 },                                                                    // DHuFüKW
     110: { energy_supply: 1 },                                                        // NEA50
     112: { energy_supply_2: 1 },                                                      // NEA200
   };
