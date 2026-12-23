@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         LSS Leitstellenansicht
 // @namespace    https://eihsing360.de/lss
-// @version      1.28.3
+// @version      1.29.0
 // @description  Leitstellenspiel.de als Leitstelle: zwei Fenster (#dispo + #karte), ein Bildschirm (#einzel) oder Handy (#handy), Gebäude-/Lehrgangsübersicht (#gebaeude). Einsatzhelfer mit Engpass-Warnung, KH-Betten, Fahrzeug-Benennung, Töne, zwei Designs.
 // @author       Matze
 // @match        https://www.leitstellenspiel.de/
@@ -28,7 +28,7 @@
   // Skript eine neuere Fassung von GitHub, merkt sie sich und startet sie beim nächsten Laden statt der eingebauten.
   // Rückfall: stürzt die neue Fassung ab, wird sie übersprungen und die eingebaute läuft.
   // ===========================================================================
-  const SELF_VERSION = '1.28.3';   // muss mit @version oben übereinstimmen
+  const SELF_VERSION = '1.29.0';   // muss mit @version oben übereinstimmen
   const UPD = { code: 'lst-upd-code', ver: 'lst-upd-ver', fail: 'lst-upd-fail', bad: 'lst-upd-bad',
     url: 'https://raw.githubusercontent.com/Matze441984/lss-leitstelle/main/lss-leitstelle.user.js' };
   function lsGet(k) { try { return localStorage.getItem(k); } catch (_) { return null; } }
@@ -488,7 +488,6 @@
   body.lst-mode-handy #lst-counts { order:99; flex:0 0 100% !important; overflow-x:auto; overflow-y:hidden; white-space:nowrap; }
   body.lst-mode-handy #lst-bar .lst-spacer { display:block !important; flex:1 1 auto; }
   #lst-sprechbar { display:none; }
-  body.lst-in-app #lst-btn-settings { display:none !important; }
   #lst-settings { display:none; position:fixed; inset:0; z-index:10100; background:rgba(0,0,0,.6); align-items:flex-start; justify-content:center; overflow:auto; }
   #lst-settings.lst-open { display:flex; }
   #lst-settings .lst-s-box { background:#121c26; color:#e0e6ea; border:1px solid #2c3e50; border-radius:10px; width:min(480px, 96vw); margin:max(8px, 2vh) auto; padding:12px 14px 14px; font:15px "Segoe UI", Arial, sans-serif; box-sizing:border-box; }
@@ -500,11 +499,21 @@
   #lst-settings button { background:#1f2d3a; color:#e0e6ea; border:1px solid #2c3e50; border-radius:6px; padding:6px 10px; font:inherit; min-height:34px; }
   #lst-settings button.lst-on { background:#ffb300; color:#111; border-color:#ffb300; font-weight:700; }
   #lst-settings .lst-s-hint { font-size:12px; color:#78909c; margin-top:2px; }
-  body.lst-mode-handy.lst-has-s5 { --lst-sb:46px; }
+  body.lst-mode-handy.lst-has-s5 { --lst-sb:46px; }   /* mit Liste setzt updateSprechBar() die Höhe */
   body.lst-mode-handy.lst-has-s5 #lst-sprechbar { display:flex; position:fixed; left:0; right:0; bottom:var(--lst-tabs); height:var(--lst-sb); z-index:10065;
        align-items:center; justify-content:center; gap:8px; background:#c62828; color:#fff; font:700 15px "Segoe UI", Arial, sans-serif;
        border-top:2px solid #ff5252; cursor:pointer; -webkit-tap-highlight-color:transparent; animation:lst-sb-pulse 2s ease-in-out infinite; }
   @keyframes lst-sb-pulse { 50% { background:#e53935; } }
+  body.lst-mode-handy.lst-has-s5 #lst-sprechbar.lst-sb-list { flex-direction:column; align-items:stretch; justify-content:flex-start; gap:0; animation:none; background:#2a1215; overflow:hidden; box-sizing:border-box; }
+  #lst-sprechbar .lst-sb-head { flex:0 0 32px; display:flex; align-items:center; justify-content:center; background:#c62828; font-size:14px; white-space:nowrap; animation:lst-sb-pulse 2s ease-in-out infinite; }
+  #lst-sprechbar .lst-sb-rows { flex:1 1 auto; overflow-y:auto; }
+  #lst-sprechbar .lst-sb-row { display:flex; align-items:center; gap:8px; height:32px; padding:0 10px; box-sizing:border-box; border-top:1px solid #4a1f24; font-size:13px; font-weight:400; }
+  #lst-sprechbar .lst-sb-row b { flex:0 1 auto; max-width:55%; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+  #lst-sprechbar .lst-sb-row span { flex:1 1 0; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; color:#ffcdd2; }
+  #lst-sprechbar .lst-sb-row small { flex:0 0 auto; color:#ffcdd2; }
+  #lst-sprechbar .lst-sb-row.lst-sb-old small { color:#ffb300; font-weight:700; }
+  #lst-settings .lst-gap { padding:6px 0; border-bottom:1px solid #1f2d3a; font-size:14px; }
+  #lst-settings .lst-gap small { display:block; color:#78909c; }
   body.lst-mode-handy #lst-bar .lst-title, body.lst-mode-handy #lst-bar .lst-date, body.lst-mode-handy #lst-bar .lst-sep,
   body.lst-mode-handy #lst-bar .lst-spacer, body.lst-mode-handy #lst-bar [data-lst-mode], body.lst-mode-handy #lst-open-other,
   body.lst-mode-handy #lst-btn-stations, body.lst-mode-handy #lst-btn-home, body.lst-mode-handy #lst-btn-sethome,
@@ -1029,8 +1038,11 @@
     if (state.mode) document.title = `LSS – ${MODE_TITLES[state.mode]}`;
     if (state.mode === 'gebaeude') openBuildingsView();
     b.classList.toggle('lst-in-app', !!APP);
+    // PC-App hat schon ein eigenes ⚙️ – das Skript-Menü bekommt dort ein anderes Symbol
+    const setBtn = document.getElementById('lst-btn-settings');
+    if (APP && setBtn) { setBtn.textContent = '🔧'; setBtn.title = 'Skript-Einstellungen: Höchstentfernung, Lücken-Melder, Version'; }
     if (state.mode === 'handy') { ensureViewport(); setHtab(state.htab, true); }
-    else { HTABS.forEach(t => b.classList.remove('lst-htab-' + t.id)); b.classList.remove('lst-has-s5'); }
+    else { HTABS.forEach(t => b.classList.remove('lst-htab-' + t.id)); b.classList.remove('lst-has-s5'); b.style.removeProperty('--lst-sb'); }
     applyTheme();
     updateSoundBtn();
     updateGmuteBtn();
@@ -1086,7 +1098,34 @@
     if (t === 'wachen') { state.stationsOpen = true; loadBuildings(); renderStations(); }
     if (t === 'gebaeude') openBuildingsView();
   }
-  sprechBar.addEventListener('click', () => {
+  // Leiste mit den neuesten Sprechwünschen: Antippen einer Zeile öffnet den Einsatz, die Kopfzeile die Sammelliste
+  function sprechRowsMax() { const r = safeGet('lst-sbrows'); const n = Number(r); return r === null || r === '' || isNaN(n) ? 6 : n; }
+  function updateSprechBar() {
+    if (state.mode !== 'handy') return;
+    const now = Date.now(), rows = [];
+    state.vehicles.forEach((v, vid) => { if (v.fms === 5) rows.push({ vid, caption: v.caption, mid: state.sprech.get(vid) || v.mission || null, since: v.since || now }); });
+    rows.sort((a, b) => (b.since - a.since) || (b.vid - a.vid));   // neueste zuerst
+    const max = sprechRowsMax(), show = rows.slice(0, max), more = rows.length - show.length;
+    document.body.classList.toggle('lst-has-s5', rows.length > 0);
+    sprechBar.classList.toggle('lst-sb-list', show.length > 0);
+    // Höhe: Kopf + Zeilen, höchstens 40 % des Bildschirms (dann scrollbar)
+    const h = show.length ? Math.min(34 + show.length * 32, Math.round((window.innerHeight || 640) * 0.4)) + 'px' : '';
+    if (document.body.style.getPropertyValue('--lst-sb') !== h) { if (h) document.body.style.setProperty('--lst-sb', h); else document.body.style.removeProperty('--lst-sb'); }
+    const title = rows.length ? `📻 ${rows.length} ${rows.length > 1 ? 'Sprechwünsche' : 'Sprechwunsch'}${show.length ? (more ? ` · + ${more} weitere` : '') + ' · abarbeiten ▸' : ' – tippen zum Abarbeiten'}` : '';
+    const html = !show.length ? esc(title) : `<div class="lst-sb-head">${esc(title)}</div><div class="lst-sb-rows">` + show.map(r => {
+      const mins = Math.max(0, Math.floor((now - r.since) / 60000));
+      return `<div class="lst-sb-row${mins >= 5 ? ' lst-sb-old' : ''}" data-vid="${r.vid}"${r.mid ? ` data-mid="${esc(r.mid)}"` : ''}><b>${esc(r.caption)}</b><span>${r.mid ? esc(missionCaption(r.mid).replace(/,.*$/, '')) : 'ohne Einsatz'}</span><small>${mins < 1 ? 'neu' : mins + ' Min.'}</small></div>`;
+    }).join('') + '</div>';
+    if (sprechBar.__lstHtml !== html) { sprechBar.innerHTML = html; sprechBar.__lstHtml = html; }
+  }
+  setInterval(updateSprechBar, 15000);   // Wartezeiten nachziehen
+  sprechBar.addEventListener('click', e => {
+    const row = e.target.closest('.lst-sb-row');
+    if (row && typeof window.lightboxOpen === 'function') {
+      namesBox.classList.remove('lst-open');
+      window.lightboxOpen(row.dataset.mid ? '/missions/' + row.dataset.mid : '/vehicles/' + row.dataset.vid);
+      return;
+    }
     if (namesBox.classList.contains('lst-open') && namesBox.dataset.kind === 'sprech') { namesBox.classList.remove('lst-open'); return; }
     openSprechBox();
   });
@@ -1125,9 +1164,7 @@
     };
     set('einsaetze', (missions.find(m => m.label === 'Notfall') || {}).n || 0);
     set('funk', s5);
-    document.body.classList.toggle('lst-has-s5', s5 > 0);
-    const txt = s5 ? `📻 ${s5} Sprechwunsch${s5 > 1 ? 'e' : ''} – tippen zum Abarbeiten` : '';
-    if (sprechBar.textContent !== txt) sprechBar.textContent = txt;
+    updateSprechBar();
   }
 
   // Nach Standby / Bildschirm aus / App im Hintergrund verpasst das Spiel Live-Meldungen:
@@ -1441,22 +1478,41 @@
     updInfo.status = 'gespeichert – lade neu …'; renderSettings();
     setTimeout(() => location.reload(), 400);
   }
+  let gapCopied = '';
+  function copyText(t) {
+    const old = () => {
+      const ta = document.createElement('textarea');
+      ta.value = t; ta.style.cssText = 'position:fixed;top:0;left:0;opacity:0';
+      document.body.appendChild(ta); ta.select();
+      let ok = false; try { ok = document.execCommand('copy'); } catch (_) { /* egal */ }
+      ta.remove(); return ok;
+    };
+    if (navigator.clipboard && navigator.clipboard.writeText) return navigator.clipboard.writeText(t).then(() => true, old);
+    return Promise.resolve(old());
+  }
   function renderSettings() {
+    const gaps = gapList();
     const seg = (items, cur, act) => `<div class="lst-s-seg">${items.map(([v, t]) => `<button type="button" class="${String(cur) === String(v) ? 'lst-on' : ''}" data-act="${act}" data-v="${v}">${t}</button>`).join('')}</div>`;
     const onoff = (on, act) => seg([['1', 'An'], ['0', 'Aus']], on ? '1' : '0', act);
     settingsEl.innerHTML = `<div class="lst-s-box">
       <h3>⚙️ Einstellungen <button type="button" data-act="close">✕</button></h3>
-      <h4>Töne dieses Skripts</h4>
+      ${APP ? '<div class="lst-s-hint">Töne und Aussehen stellst du in der PC-App ein (Strg + Komma).</div>' : `<h4>Töne dieses Skripts</h4>
       <div class="lst-s-row"><span>Lautstärke</span>${seg([[0, '🔕 Aus'], [1, '🔉 Leise'], [2, '🔊 Laut']], state.soundIdx, 'vol')}</div>
       ${TONE_KINDS.map(([k, t]) => `<div class="lst-s-row"><span>${t}</span><span style="display:flex;gap:6px">${onoff(toneKindOn(k), 'kind:' + k)}<button type="button" data-act="test:${k}" title="Testton">▶</button></span></div>`).join('')}
       <h4>Originaltöne des Spiels</h4>
-      <div class="lst-s-row"><span>Spiel-Töne<div class="lst-s-hint">Sprechwunsch, Funk, Gong des Spiels</div></span>${seg([['0', 'An'], ['1', 'Stumm']], gameMuted() ? '1' : '0', 'gmute')}</div>
+      <div class="lst-s-row"><span>Spiel-Töne<div class="lst-s-hint">Sprechwunsch, Funk, Gong des Spiels</div></span>${seg([['0', 'An'], ['1', 'Stumm']], gameMuted() ? '1' : '0', 'gmute')}</div>`}
       <h4>Einsatzhelfer</h4>
       <div class="lst-s-row"><span>Höchstentfernung<div class="lst-s-hint">Weiter entfernte Fahrzeuge wählt der Helfer nicht automatisch. Du siehst „fehlt … nächster frei x km“ und kannst sie von Hand anklicken.</div></span>${seg([['10', '10 km'], ['15', '15 km'], ['20', '20 km'], ['30', '30 km'], ['50', '50 km'], ['0', 'Aus']], String(maxDistKm()), 'maxdist')}</div>
+      ${state.mode === 'handy' ? `<h4>Sprechwünsche</h4>
+      <div class="lst-s-row"><span>Zeilen in der Leiste<div class="lst-s-hint">Die neuesten zuerst. Tippen öffnet den Einsatz.</div></span>${seg([['0', 'Aus'], ['3', '3'], ['6', '6'], ['10', '10']], String(sprechRowsMax()), 'sbrows')}</div>` : ''}
       <h4>Meldungen</h4>
       <div class="lst-s-row"><span>Grüne Erfolgsmeldung<div class="lst-s-hint">„… wurden erfolgreich informiert“ nach dem Alarmieren. Fehlermeldungen bleiben immer sichtbar.</div></span>${seg([['0', 'Zeigen'], ['1', 'Ausblenden']], hideOkOn() ? '1' : '0', 'hideok')}</div>
-      <h4>Design</h4>
-      <div class="lst-s-row"><span>Aussehen</span>${seg([['leitstelle', 'Leitstelle'], ['klassisch', 'Klassisch']], state.theme, 'theme')}</div>
+      ${APP ? '' : `<h4>Design</h4>
+      <div class="lst-s-row"><span>Aussehen</span>${seg([['leitstelle', 'Leitstelle'], ['klassisch', 'Klassisch']], state.theme, 'theme')}</div>`}
+      <h4>Lücken-Melder${gaps.length ? ` (${gaps.length})` : ''}</h4>
+      <div class="lst-s-hint">Anforderungen, die der Einsatzhelfer noch nicht kennt und deshalb nicht auswählen kann.</div>
+      ${gaps.slice(0, 15).map(x => `<div class="lst-gap"><b>${esc(x.name)}</b><small>${x.n}× · zuletzt ${new Date(x.last).toLocaleDateString('de-DE')} bei „${esc(x.mission)}“</small></div>`).join('') || '<div class="lst-gap">Keine Lücken gefunden ✓</div>'}
+      ${gaps.length ? `<div class="lst-s-row" style="justify-content:flex-end"><button type="button" data-act="gaps:copy">📋 ${gapCopied || 'Kopieren'}</button><button type="button" data-act="gaps:clear">Liste leeren</button></div>` : ''}
       <h4>Version</h4>
       <div class="lst-s-row"><span>Läuft<div class="lst-s-hint">${runningFromUpdate ? 'nachgeladenes Update' : 'eingebaute Fassung'}</div></span><b>${SELF_VERSION}</b></div>
       <div class="lst-s-row"><span>Neueste auf GitHub<div class="lst-s-hint">${esc(updInfo.status)}</div></span><b>${updInfo.latest ? esc(updInfo.latest) : '–'}</b></div>
@@ -1476,6 +1532,15 @@
     if (act === 'close') { settingsEl.classList.remove('lst-open'); return; }
     if (act === 'test') { playTone(arg, true); return; }
     if (act === 'reload') { location.reload(); return; }
+    if (act === 'gaps') {
+      if (arg === 'clear') { lsDel(GAP_KEY); renderSettings(); return; }
+      copyText(gapText()).then(ok => {
+        gapCopied = ok ? 'Kopiert ✓' : 'Kopieren nicht möglich';
+        renderSettings();
+        setTimeout(() => { gapCopied = ''; if (settingsEl.classList.contains('lst-open')) renderSettings(); }, 2500);
+      });
+      return;
+    }
     if (act === 'upd') {
       if (arg === 'check') checkUpdate();
       else if (arg === 'load') loadUpdate();
@@ -1486,6 +1551,7 @@
     else if (act === 'kind') safeSet('lst-snd-' + arg, v);
     else if (act === 'gmute') { safeSet('lst-gamemute', v); applyGameMute(); updateGmuteBtn(); }
     else if (act === 'maxdist') safeSet('lst-maxdist', v);
+    else if (act === 'sbrows') { safeSet('lst-sbrows', v); updateSprechBar(); }
     else if (act === 'hideok') { safeSet('lst-hide-ok', v); hideOkEverywhere(); }
     else if (act === 'theme') { state.theme = v; safeSet(KEYS.theme, v); applyTheme(); }
     renderSettings();
@@ -1824,7 +1890,9 @@
       const td = tr.querySelectorAll('td');
       if (td.length >= 2) rows.push([td[0].textContent.replace(/\s+/g, ' ').trim(), td[1].textContent.replace(/\s+/g, ' ').trim()]);
     });
-    const res = { reqs: [], probs: {}, info: {}, flags: {} };
+    const res = { reqs: [], probs: {}, info: {}, flags: {}, unknownRows: [] };
+    // Zeilen der Hilfeseite mit Zahl, die keine Fahrzeuge sind (Voraussetzungen, Patienten, Wasser …)
+    const NO_VEHICLE = /^(Benötigte|Voraussetzung|Min\.|Max\.|Mindest|Maximale|Anzahl an|Wahrscheinlichkeit|Betroffene|Fachzug |Fachgruppe |Dauer|Credits|Wasser|Sonderlöschmittelbedarf)|Anforderungswahrscheinlichkeit$/i;
     const num = v => { const n = parseInt(String(v).replace(/\./g, ''), 10); return isNaN(n) ? null : n; };
     rows.forEach(([label, value]) => {
       if (/^Benötigte Minimum/i.test(label)) { res.info.personnel = value; return; }
@@ -1857,6 +1925,7 @@
       else if (/^KTW Typ B kann RTW ersetzen/i.test(label)) { if (/ja/i.test(value)) res.flags.ktwBForRtw = true; }
       else if (/kann RTW ersetzen/i.test(label) && /ja/i.test(value)) res.flags.ktwForRtw = true;
       else if (/^Dauer/i.test(label)) res.info.duration = value;
+      if (/^\d[\d.]*$/.test(value) && !NO_VEHICLE.test(label)) res.unknownRows.push(label);
     });
     // Regel und Wahrscheinlichkeit je Anforderung zuordnen
     res.reqs.forEach(r => {
@@ -1876,6 +1945,34 @@
       .filter(([pName]) => !res.reqs.some(r => r.rule && REQ_RULES.find(x => x.re.test(pName)) === r.rule))
       .map(([pName, p]) => ({ name: pName, p }));
     return res;
+  }
+
+  // Lücken-Melder: Anforderungen, für die der Einsatzhelfer keine Regel hat, werden im ⚙️-Menü gesammelt
+  const GAP_KEY = 'lst-gaps';
+  const isGapName = n => !!n && !/erweiterungen?$/i.test(n);
+  const gapKnown = n => REQ_RULES.some(r => r.re.test(n));
+  function gapList() {
+    const g = loadJson(GAP_KEY, {}) || {};
+    // Nach einem Update bekannte Namen fallen von selbst heraus
+    return Object.entries(g).filter(([n]) => !gapKnown(n)).map(([name, x]) => ({ name, ...x })).sort((a, b) => b.last - a.last);
+  }
+  function logGaps(names, mid, mission) {
+    const list = [...new Set(names)].filter(n => isGapName(n) && !gapKnown(n));
+    if (!list.length) return;
+    const g = loadJson(GAP_KEY, {}) || {};
+    let changed = false;
+    list.forEach(n => {
+      const x = g[n] || (g[n] = { n: 0, mids: [] });
+      if (x.mids.includes(mid)) return;            // je Einsatz nur einmal zählen
+      x.n += 1; x.last = Date.now(); x.mission = mission; x.mids = x.mids.concat(mid).slice(-20);
+      changed = true;
+    });
+    if (!changed) return;
+    const keep = Object.entries(g).sort((a, b) => b[1].last - a[1].last).slice(0, 60);
+    safeSet(GAP_KEY, JSON.stringify(Object.fromEntries(keep)));
+  }
+  function gapText() {
+    return `Lücken im Einsatzhelfer (Version ${SELF_VERSION})\n` + gapList().map(x => `- ${x.name}: ${x.n}x, zuletzt ${new Date(x.last).toLocaleDateString('de-DE')} bei „${x.mission}“`).join('\n');
   }
 
   function getHelp(url) {
@@ -2580,6 +2677,17 @@
         try { renderThwAao(doc); } catch (err) { console.warn('[LSS-Leitstelle] THW-AAO', err); }
       };
       update();
+      const reportGaps = () => {
+        try {
+          const mt = doc.getElementById('missing_text');
+          const live = mt ? parseMissingVehicles(mt.textContent).filter(x => !x.rule).map(x => x.label) : [];
+          const mid = (win.location.pathname.match(/\/missions\/(\d+)/) || [])[1] || '?';
+          const h1 = doc.getElementById('missionH1');
+          logGaps([...help.reqs.filter(r => !r.attrs).map(r => r.name), ...help.unknownRows, ...live], mid, h1 ? h1.textContent.replace(/\s+/g, ' ').trim().slice(0, 60) : 'Einsatz ' + mid);
+        } catch (err) { console.warn('[LSS-Leitstelle] Lücken-Melder', err); }
+      };
+      reportGaps();
+      win.setInterval(reportGaps, 10000);   // Nachforderungen kommen oft erst später
       // Automatisch auswählen, sobald die Fahrzeugliste da ist (nur einmal pro geöffnetem Einsatz)
       if (CFG.autoSelect && !doc.__lstAutoSel) {
         doc.__lstAutoSel = true;
