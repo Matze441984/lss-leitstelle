@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         LSS Leitstellenansicht
 // @namespace    https://eihsing360.de/lss
-// @version      1.28.2
+// @version      1.28.3
 // @description  Leitstellenspiel.de als Leitstelle: zwei Fenster (#dispo + #karte), ein Bildschirm (#einzel) oder Handy (#handy), Gebäude-/Lehrgangsübersicht (#gebaeude). Einsatzhelfer mit Engpass-Warnung, KH-Betten, Fahrzeug-Benennung, Töne, zwei Designs.
 // @author       Matze
 // @match        https://www.leitstellenspiel.de/
@@ -28,7 +28,7 @@
   // Skript eine neuere Fassung von GitHub, merkt sie sich und startet sie beim nächsten Laden statt der eingebauten.
   // Rückfall: stürzt die neue Fassung ab, wird sie übersprungen und die eingebaute läuft.
   // ===========================================================================
-  const SELF_VERSION = '1.28.2';   // muss mit @version oben übereinstimmen
+  const SELF_VERSION = '1.28.3';   // muss mit @version oben übereinstimmen
   const UPD = { code: 'lst-upd-code', ver: 'lst-upd-ver', fail: 'lst-upd-fail', bad: 'lst-upd-bad',
     url: 'https://raw.githubusercontent.com/Matze441984/lss-leitstelle/main/lss-leitstelle.user.js' };
   function lsGet(k) { try { return localStorage.getItem(k); } catch (_) { return null; } }
@@ -203,8 +203,9 @@
     { re: /^flugfeldlösch/i, attrs: ['arff'], short: 'FLF' },
     { re: /^rettungstrepp/i, attrs: ['rettungstreppe'], short: 'Rettungstreppe' },
     { re: /^ulf/i, attrs: ['ulf'], short: 'ULF' },
-    { re: /^teleskopmast|^tm 50/i, attrs: ['tm50', 'dlk_or_tm50'], short: 'TM 50' },
+    { re: /^teleskopmast|^tm 50/i, attrs: ['tm50'], short: 'TM 50' },
     { re: /^turbolöscher/i, attrs: ['turboloescher'], short: 'Turbolöscher' },
+    { re: /^fustw \(dgl\)|^funkstreifenwagen \(dienstgruppenleitung/i, attrs: ['vt_103'], short: 'FuStW (DGL)' },
     { re: /^fustw \(ap\)|^funkstreifenwagen \(autobahn/i, attrs: ['vt_184'], short: 'FuStW (AP)' },
     { re: /^funkstreifenwagen,? zivilstreifenwagen oder polizeimotorr|^funkstreifenwagen oder zivilstreifenwagen oder polizeimotorr/i,
       attrs: ['fustw', 'vt_98', 'vt_95', 'fustw_or_police_motorcycle'], short: 'FuStW/Zivil/Krad' },
@@ -240,7 +241,7 @@
     { re: /anh(änger)? plattform|plattform \(fgr brb\)|plattformanhänger/i, attrs: ['vt_183'], short: 'Anh Plattform' },
     { re: /lkw k ?9/i, attrs: ['thw_lkw'], short: 'LKW K 9' },
     { re: /brmg/i, attrs: ['thw_brmg_r'], short: 'BRmG R' },
-    { re: /\bdle\b/i, attrs: ['thw_dle'], short: 'Anh DLE' },
+    { re: /\bdle\b|drucklufterzeug/i, attrs: ['thw_dle'], short: 'Anh DLE' },
     { re: /mtw-tz/i, attrs: ['thw_mtw'], short: 'MTW-TZ' },
     { re: /mlw ?5/i, attrs: ['thw_mlw5'], short: 'MLW 5' },
     { re: /boot/i, attrs: ['boot'], short: 'Boot' },
@@ -254,7 +255,7 @@
   // Helper noch nicht als freies Fahrzeug gesehen hat. Gelernte Werte haben Vorrang.
   // ---------------------------------------------------------------------------
   const DEFAULT_TYPE_ATTRS = {
-    0: { fire: 1, lf_only: 1, wasser_amount: 2000, water_damage_pump: 1 },            // LF 20
+    0: { fire: 1, lf_only: 1, wasser_amount: 2000, water_damage_pump: 1, foam_amount: 150 },            // LF 20
     2: { dlk: 1, dlk_or_tm50: 1 },                                                    // DLK 23
     3: { elw: 1, elw1_or_elw2: 1 },                                                   // ELW 1
     4: { rw: 1, rw_only: 1, ab_ruest_rw: 1 },                                         // RW
@@ -265,7 +266,7 @@
     14: { gwl2wasser: 1, gwl2wasser_only: 1, water_modifier: 25 },                    // SW 2000
     28: { rtw: 1, ktw_or_rtw: 1 },                                                    // RTW
     29: { nef: 1, nef_only: 1 },                                                      // NEF
-    30: { fire: 1, rw: 1, ab_ruest_rw: 1, lf_only: 1, hlf_only: 1, wasser_amount: 1600, water_damage_pump: 1 }, // HLF 20
+    30: { fire: 1, rw: 1, ab_ruest_rw: 1, lf_only: 1, hlf_only: 1, wasser_amount: 1600, water_damage_pump: 1, foam_amount: 150 }, // HLF 20
     32: { fustw: 1, fustw_or_police_motorcycle: 1 },                                  // FuStW
     33: { gwhoehenrettung: 1 },                                                       // GW-Höhenrettung
     34: { elw2: 1, elw2_or_ab_elw: 1, elw1_or_elw2: 1 },                              // ELW 2
@@ -276,20 +277,21 @@
     47: { ab_ruest_rw: 1, ab_ruest: 1 },                                              // AB-Rüst
     48: { gwa: 1, ab_atemschutz_only: 1 },                                             // AB-Atemschutz
     49: { gwoel: 1, ab_oel_only: 1 },                                                 // AB-Öl
+    58: { ktw_b: 1 },                                                                 // KTW Typ B
     55: { kdow_lna: 1 }, 56: { kdow_orgl: 1 },                                        // KdoW
     57: { fwk: 1 },                                                                   // FwK
     62: { gwl2wasser: 1, abl2wasser_only: 1, water_modifier: 25 },                    // AB-Schlauch
     74: { naw: 1, ktw_or_rtw: 1 },                                                    // NAW
     77: { gwgefahrgut: 1, ab_gefahrgut_only: 1 },                                     // AB-Gefahrgut
     83: { gw_werkfeuerwehr: 1 },                                                      // GW-Werkfeuerwehr
-    84: { ulf: 1, wasser_amount: 5000 },                                              // ULF mit Löscharm
+    84: { ulf: 1, wasser_amount: 5000, foam_amount: 3000 },                                              // ULF mit Löscharm
     85: { tm50: 1, dlk_or_tm50: 1 },                                                  // TM 50
     86: { turboloescher: 1 },                                                         // Turbolöscher
     94: { k9: 1 },                                                                    // DHuFüKW
     110: { energy_supply: 1 },                                                        // NEA50
     114: { ventilation: 1 },                                                          // GW-Lüfter
     162: { rw: 1, ab_ruest_rw: 1, railway_fire: 1 },                                  // RW-Schiene
-    163: { fire: 1, rw: 1, ab_ruest_rw: 1, lf_only: 1, wasser_amount: 1460, water_damage_pump: 1, railway_fire: 1 }, // HLF Schiene
+    163: { fire: 1, rw: 1, ab_ruest_rw: 1, lf_only: 1, wasser_amount: 1460, water_damage_pump: 1, foam_amount: 150, railway_fire: 1 }, // HLF Schiene
     112: { energy_supply_2: 1 },                                                      // NEA200
   };
 
@@ -1152,9 +1154,9 @@
     closeLightbox,
     nextMission() {
       const sm = new Set(state.sprech.values());
-      const entries = [...document.querySelectorAll('#mission_list .missionSideBarEntry')]
+      const entries = [...document.querySelectorAll('#mission_list ' + LIVE_ENTRY)]
         .filter(e => !e.classList.contains('lst-hidden-done') && needsAction(e, e.getAttribute('mission_id'), sm));
-      const e = entries[0] || document.querySelector('#mission_list .missionSideBarEntry');
+      const e = entries[0] || document.querySelector('#mission_list ' + LIVE_ENTRY);
       const id = e && e.getAttribute('mission_id');
       if (id) this.openMission(id);
     },
@@ -1826,6 +1828,12 @@
     const num = v => { const n = parseInt(String(v).replace(/\./g, ''), 10); return isNaN(n) ? null : n; };
     rows.forEach(([label, value]) => {
       if (/^Benötigte Minimum/i.test(label)) { res.info.personnel = value; return; }
+      // Diese Fahrzeuge nennt die Hilfeseite ohne "Benötigte" davor
+      if (/^(LKW K ?9|BRmG R|Anhänger Drucklufterzeugung|Anh DLE)$/i.test(label)) {
+        const n = num(value);
+        if (n) res.reqs.push({ name: label, n });
+        return;
+      }
       if (/^Benötigte /i.test(label)) {
         const name = label.replace(/^Benötigte\s+/i, '');
         // Gebäude-Voraussetzungen (z. B. "Benötigte Autobahnpolizeiwachen") sind keine Fahrzeuge
@@ -1846,6 +1854,7 @@
       else if (/^Mindest Patientenanzahl/i.test(label)) res.info.patMin = num(value);
       else if (/^Wahrscheinlichkeit, dass ein Patient transportiert/i.test(label)) res.info.transport = num(value);
       else if (/^Maximale Anzahl an Gefangene/i.test(label)) res.info.prisoners = num(value);
+      else if (/^KTW Typ B kann RTW ersetzen/i.test(label)) { if (/ja/i.test(value)) res.flags.ktwBForRtw = true; }
       else if (/kann RTW ersetzen/i.test(label) && /ja/i.test(value)) res.flags.ktwForRtw = true;
       else if (/^Dauer/i.test(label)) res.info.duration = value;
     });
@@ -1854,6 +1863,8 @@
       r.rule = REQ_RULES.find(x => x.re.test(r.name)) || null;
       if (r.rule && r.rule.short === 'RTW' && res.flags.ktwForRtw) r.attrs = ['rtw', 'ktw_or_rtw'];
       else r.attrs = r.rule ? r.rule.attrs : null;
+      // KTW Typ B nur als Ersatz: erst nehmen, wenn sonst nichts Passendes frei ist
+      if (r.rule && r.rule.short === 'RTW' && res.flags.ktwBForRtw) { r.prefer = r.attrs; r.attrs = r.attrs.concat('ktw_b'); }
       r.label = r.rule ? r.rule.short : r.name;
       for (const [pName, p] of Object.entries(res.probs)) {
         const pRule = REQ_RULES.find(x => x.re.test(pName));
@@ -1904,6 +1915,7 @@
     doc.querySelectorAll('.vehicle_checkbox[vehicle_type_id]').forEach(cb => {
       const t = cb.getAttribute('vehicle_type_id');
       if (!state.typeAttrs[t]) { state.typeAttrs[t] = attrsFromCheckbox(cb); changed = true; }
+      else if (Number(cb.getAttribute('foam_amount')) > 0 && !state.typeAttrs[t].foam_amount) { state.typeAttrs[t].foam_amount = cb.getAttribute('foam_amount'); changed = true; }
     });
     if (changed) safeSet(KEYS.typeAttrs, JSON.stringify(state.typeAttrs));
   }
@@ -1918,7 +1930,7 @@
   }
   function hasAny(attrs, keys) { return !!attrs && keys.some(k => attrs[k] && attrs[k] !== '0'); }
 
-  const VT_ONLY_TYPES = new Set(['184', '41', '98', '95', '73', '125', '126', '128', '129', '178', '141', '138', '140', '176', '177', '101', '102', '109', '181', '182', '183', '144', '145', '146', '147', '148']); // Typen, die der Helfer allein über die Typnummer erkennt
+  const VT_ONLY_TYPES = new Set(['184', '41', '98', '95', '73', '125', '126', '128', '129', '178', '141', '138', '140', '176', '177', '101', '102', '109', '181', '182', '183', '144', '145', '146', '147', '148', '103']); // Typen, die der Helfer allein über die Typnummer erkennt
   function collectVehicles(doc) {
     const onScene = [], driving = [], selected = [];
     doc.querySelectorAll('#mission_vehicle_at_mission tbody tr, #mission_vehicle_driving tbody tr').forEach(tr => {
@@ -1985,6 +1997,18 @@
         Wasser <span class="lst-h-n">${fmtNum(wNeed)} l</span><small>${fmtNum(total)} l</small></span>`;
     }
 
+    // Sonderlöschmittel
+    const fNeed = Number(help.info.foam) || 0;
+    let foamMissing = false;
+    if (fNeed) {
+      const have = sumAttr(v.onScene, 'foam_amount') + sumAttr(v.driving, 'foam_amount');
+      const total = have + sumAttr(v.selected, 'foam_amount');
+      foamMissing = total < fNeed;
+      const cls = have >= fNeed ? 'lst-h-ok' : (foamMissing ? 'lst-h-miss' : 'lst-h-sel');
+      waterHtml += `<span class="lst-h-item ${cls}" title="Sonderlöschmittel vor Ort/Anfahrt + gewählt">
+        Sonderlöschmittel <span class="lst-h-n">${fmtNum(fNeed)} l</span><small>${fmtNum(total)} l</small></span>`;
+    }
+
     const meta = [];
     if (help.info.credits) meta.push(`<b>${fmtNum(help.info.credits)}</b> Credits`);
     if (help.info.patMax) meta.push(`Patienten ${help.info.patMin ? help.info.patMin + '–' : 'bis '}<b>${help.info.patMax}</b>`);
@@ -1993,7 +2017,6 @@
     if (ar.other.length) meta.push(`Patienten fordern: <b>${esc(ar.other.join(', '))}</b>`);
     if (help.info.prisoners) meta.push(`Gefangene bis <b>${help.info.prisoners}</b>`);
     if (help.info.personnel) meta.push(`Personal ${esc(help.info.personnel)}`);
-    if (help.info.foam) meta.push(`Sonderlöschmittel <b>${fmtNum(help.info.foam)} l</b>`);
     if (help.info.pump) meta.push(`Abpumpen <b>${fmtNum(help.info.pump)} l</b>`);
     if (help.info.duration) meta.push(`Dauer ${esc(help.info.duration)}`);
 
@@ -2002,7 +2025,7 @@
         <span class="lst-h-n">${r.n}×</span> ${esc(r.label)}${r.prob ? ` <small>(${r.prob} %)</small>` : ''}${r.live ? ' <small title="Vom Spiel nachgefordert">(nachgef.)</small>' : ''}${detail ? ` <small>${detail}</small>` : ''}</span>`
     ).join('') + waterHtml;
 
-    const anyMissing = items.some(i => i.cls === 'lst-h-miss' && !(i.r.prob && i.r.prob < 50));
+    const anyMissing = foamMissing || items.some(i => i.cls === 'lst-h-miss' && !(i.r.prob && i.r.prob < 50));
     const btn = `<button type="button" class="lst-h-btn" data-lst-select="1"${anyMissing ? '' : ' disabled'}
       title="Hakt die fehlenden Fahrzeuge an (jeweils das nächste passende). Alarmieren musst du selbst.">Fehlendes auswählen</button>`
       + ` <button type="button" class="lst-h-btn lst-h-reset" data-lst-hreset="1"${doc.querySelector('.vehicle_checkbox:checked') ? '' : ' disabled'}
@@ -2438,6 +2461,17 @@
           notAvailable.add({ label: 'Wasser' });
         }
       }
+      // Sonderlöschmittel auffüllen: das nächste Fahrzeug, das den Rest allein deckt, sonst das mit dem größten Vorrat
+      const fNeed = Number(help.info.foam) || 0;
+      if (fNeed) {
+        const rest = fNeed - sumAttr([...v.onScene, ...v.driving, ...v.selected], 'foam_amount');
+        if (rest > 0) {
+          const f = free().filter(c => Number(c.attrs.foam_amount) > 0);
+          const cand = f.find(c => Number(c.attrs.foam_amount) >= rest) || f.sort((a, b) => Number(b.attrs.foam_amount) - Number(a.attrs.foam_amount))[0];
+          if (cand) { cand.cb.click(); continue; }
+          notAvailable.add({ label: 'Sonderlöschmittel' });
+        }
+      }
       break;
     }
     return [...notAvailable].map(r => r.label + (farInfo.has(r) ? ' (' + farInfo.get(r) + ')' : ''));
@@ -2820,6 +2854,8 @@
     } finally { endsLoading = false; }
   }
 
+  // Beendete Einsätze entfernt das Spiel nicht aus der Seite, es versteckt sie nur (Klasse mission_deleted)
+  const LIVE_ENTRY = '.missionSideBarEntry:not(.mission_deleted)';
   const OWN_LISTS = ['mission_list', 'mission_list_krankentransporte', 'mission_list_sicherheitswache'];
   function entryCredits(entry) {
     try { return Number(JSON.parse(entry.getAttribute('data-sortable-by') || '{}').average_credits) || 0; } catch (_) { return 0; }
@@ -2856,7 +2892,7 @@
   function countMissions(ids) {
     return ids.reduce((sum, id) => {
       const el = document.getElementById(id);
-      return sum + (el ? el.querySelectorAll('.missionSideBarEntry').length : 0);
+      return sum + (el ? el.querySelectorAll(LIVE_ENTRY).length : 0);
     }, 0);
   }
 
@@ -2869,7 +2905,7 @@
     let sum = 0;
     OWN_LISTS.forEach(id => {
       const el = document.getElementById(id);
-      if (el) el.querySelectorAll('.missionSideBarEntry').forEach(e => { sum += entryCredits(e); });
+      if (el) el.querySelectorAll(LIVE_ENTRY).forEach(e => { sum += entryCredits(e); });
     });
     const countsHtml =
       missions.map(m => `<span class="lst-cnt">${m.label}<b>${m.n}</b></span>`).join(' &nbsp; ') +
@@ -3831,8 +3867,9 @@
   // Eigene Einsätze, die aus der Liste verschwinden = abgeschlossen (für die Tageszusammenfassung der PC-App)
   let ownOpen = new Set();
   function trackDone() {
-    const now = new Set([...document.querySelectorAll('#mission_list .missionSideBarEntry')].map(e => e.getAttribute('mission_id')).filter(Boolean));
-    if (listReady) ownOpen.forEach(id => { if (!now.has(id)) appStat('done'); });
+    const now = new Set([...document.querySelectorAll('#mission_list ' + LIVE_ENTRY)].map(e => e.getAttribute('mission_id')).filter(Boolean));
+    // Das Spiel öffnet einen beendeten Einsatz manchmal nach 1 s wieder – deshalb erst nach 3 s als erledigt zählen
+    if (listReady) ownOpen.forEach(id => { if (!now.has(id)) setTimeout(() => { if (!ownOpen.has(id)) appStat('done'); }, 3000); });
     ownOpen = now;
   }
 
@@ -3892,7 +3929,7 @@
   function updateOpenFilterBar() {
     const body = document.getElementById('missions-panel-body');
     if (!body) return;
-    hiddenCount = document.querySelectorAll('.missionSideBarEntry.lst-hidden-done').length;
+    hiddenCount = document.querySelectorAll(LIVE_ENTRY + '.lst-hidden-done').length;
     let bar = document.getElementById('lst-openfilter');
     if (!bar) {
       bar = document.createElement('div');
@@ -4134,6 +4171,11 @@
   if (missionsBody) {
     const onListChange = throttleRaf(() => { sweepMissionList(); renderCounts(); });
     new MutationObserver(onListChange).observe(missionsBody, { childList: true, subtree: true, characterData: true });
+    // Einsatz beendet (oder doch wieder offen): Zähler sofort nachziehen
+    const gone = c => /(^|\s)mission_deleted(\s|$)/.test(c || '');
+    new MutationObserver(muts => {
+      if (muts.some(m => gone(m.oldValue) !== gone(m.target.getAttribute('class')))) onListChange();
+    }).observe(missionsBody, { attributes: true, attributeFilter: ['class'], attributeOldValue: true, subtree: true });
   }
   setInterval(sweepMissionList, 3000); // "fehlt"-Markierung regelmäßig nachziehen
 
@@ -4188,7 +4230,7 @@
     OWN_LISTS.forEach(lid => {
       const el = document.getElementById(lid);
       if (!el) return;
-      el.querySelectorAll('.missionSideBarEntry').forEach(e => {
+      el.querySelectorAll(LIVE_ENTRY).forEach(e => {
         const id = e.getAttribute('mission_id');
         if (!id) return;
         now.add(id);
