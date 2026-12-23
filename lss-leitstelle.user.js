@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         LSS Leitstellenansicht
 // @namespace    https://eihsing360.de/lss
-// @version      1.30.0
+// @version      1.31.0
 // @description  Leitstellenspiel.de als Leitstelle: zwei Fenster (#dispo + #karte), ein Bildschirm (#einzel) oder Handy (#handy), Gebäude-/Lehrgangsübersicht (#gebaeude). Einsatzhelfer mit Engpass-Warnung, KH-Betten, Fahrzeug-Benennung, Töne, zwei Designs.
 // @author       Matze
 // @match        https://www.leitstellenspiel.de/
@@ -28,7 +28,7 @@
   // Skript eine neuere Fassung von GitHub, merkt sie sich und startet sie beim nächsten Laden statt der eingebauten.
   // Rückfall: stürzt die neue Fassung ab, wird sie übersprungen und die eingebaute läuft.
   // ===========================================================================
-  const SELF_VERSION = '1.30.0';   // muss mit @version oben übereinstimmen
+  const SELF_VERSION = '1.31.0';   // muss mit @version oben übereinstimmen
   const UPD = { code: 'lst-upd-code', ver: 'lst-upd-ver', fail: 'lst-upd-fail', bad: 'lst-upd-bad',
     url: 'https://raw.githubusercontent.com/Matze441984/lss-leitstelle/main/lss-leitstelle.user.js' };
   function lsGet(k) { try { return localStorage.getItem(k); } catch (_) { return null; } }
@@ -721,6 +721,14 @@
   #lst-bld button { font:600 12px "Segoe UI", Arial, sans-serif; padding:4px 10px; border-radius:3px; cursor:pointer; }
   #lst-bld input[type=search] { font:13px "Segoe UI", Arial, sans-serif; padding:4px 8px; border-radius:3px; width:200px; }
   #lst-bld .lst-b-tiles { display:flex; gap:8px; padding:0 12px 8px; flex-wrap:wrap; flex:0 0 auto; }
+  #lst-bld .lst-x-grid { display:grid; grid-template-columns:repeat(auto-fill, minmax(min(360px, 100%), 1fr)); gap:10px; align-items:start; }
+  #lst-bld .lst-x-card { padding:10px 12px; border-radius:6px; border:1px solid rgba(128,128,128,.35); border-left:4px solid #78909c; display:flex; flex-direction:column; gap:6px; }
+  #lst-bld .lst-x-card.lst-x-now { border-left-color:#43a047; }
+  #lst-bld .lst-x-head { display:flex; flex-wrap:wrap; justify-content:space-between; gap:2px 10px; overflow-wrap:anywhere; }
+  #lst-bld .lst-x-head > span:last-child { white-space:nowrap; font-weight:600; }
+  #lst-bld .lst-x-veh { padding-top:6px; border-top:1px solid rgba(128,128,128,.25); line-height:1.45; }
+  #lst-bld .lst-x-veh a { cursor:pointer; text-decoration:underline dotted; }
+  #lst-bld .lst-x-veh summary { cursor:pointer; font-size:12px; opacity:.8; }
   #lst-bld .lst-b-tile { padding:6px 10px; border-radius:4px; min-width:150px; max-width:420px; }
   #lst-bld .lst-b-tile b { font-size:20px; display:block; font-variant-numeric:tabular-nums; }
   #lst-bld .lst-b-tile small { display:block; opacity:.85; line-height:1.4; }
@@ -3385,7 +3393,7 @@
     if (!c || !Array.isArray(c.persons)) return;
     bld.persons = c.persons;
     bld.courses = c.courses || [];
-    bld.personalsAt = c.at || 0;
+    bld.personalsAt = c.v === 2 ? c.at || 0 : 0;   // ältere Fassung: Ausbildungen neu einlesen
     rebuildPersonals();
   })();
   function ensurePersons() {
@@ -3407,7 +3415,7 @@
   // Besatzung & Lehrgang je Fahrzeugtyp aus dem Fahrzeugmarkt lesen (eine Wache je Gebäudeart)
   async function loadVehicleMeta(force) {
     if (bld.loadingMeta) return;
-    if (!force && bld.meta && Date.now() - bld.meta.at < META_MAX_AGE) return;
+    if (!force && bld.meta && bld.meta.v === 2 && Date.now() - bld.meta.at < META_MAX_AGE) return;
     bld.loadingMeta = true;
     const types = {};
     try {
@@ -3425,16 +3433,19 @@
           const tr = txt.match(/Sonderausbildung an der Schule:\s*\(([^)]+)\)/);
           if (types[m[1]]) { if (!types[m[1]].bts.includes(b.building_type)) types[m[1]].bts.push(b.building_type); return; }
           const price = txt.match(/([\d.]+)\s*Credits/);
+          // "(Zugtrupp)" = ganze Besatzung, "2x Verpflegungshelfer 1x Logistik-Verpflegung" = einzelne Leute
+          const multi = (txt.match(/Sonderausbildung an der Schule:\s*(\d+x .+)$/) || [])[1];
+          const needs = tr ? [{ t: tr[1].trim(), n: 0 }] : multi ? [...multi.matchAll(/(\d+)x\s+(.+?)(?=\s+\d+x\s|\s*$)/g)].map(x => ({ t: x[2].trim(), n: Number(x[1]) })) : [];
           types[m[1]] = {
             name: (el.querySelector('h3, h4') || {}).textContent?.trim() || '',
-            max: max ? Number(max[1]) : 0, min: min ? Number(min[1]) : 0, training: tr ? tr[1].trim() : null,
+            needs, max: max ? Number(max[1]) : 0, min: min ? Number(min[1]) : 0, training: tr ? tr[1].trim() : null,
             price: price ? Number(price[1].replace(/\./g, '')) : null, bts: [b.building_type],
           };
         });
         await new Promise(r => setTimeout(r, 200));
       }
       if (Object.keys(types).length) {
-        bld.meta = { at: Date.now(), types };
+        bld.meta = { v: 2, at: Date.now(), types };
         safeSet(META_KEY, JSON.stringify(bld.meta));
       }
     } catch (err) {
@@ -3445,6 +3456,16 @@
   }
 
   // Ausbildungen aller Mitarbeiter je Wache lesen (für den Lehrgänge-Tab)
+  // Die Personalliste kürzt THW-Ausbildungen ab ("FGr SB", "FGr E", "Tr UL"); der Schlüssel in data-filterable-by ist eindeutig
+  const FULL_BY_KEY = { heavy_rescue: 'Fachgruppe Schwere Bergung', thw_energy_supply: 'Fachgruppe Elektroversorgung',
+    thw_drone: 'Trupp Unbemannte Luftfahrtsysteme', thw_command: 'Fachzug Führung und Kommunikation' };
+  function rowTrainings(tr, text) {
+    let keys = [];
+    try { keys = JSON.parse(tr.getAttribute('data-filterable-by') || '[]') || []; } catch (_) { /* nur Text */ }
+    const full = keys.map(k => FULL_BY_KEY[k]).filter(Boolean);
+    const names = text.split(',').map(x => x.trim()).filter(Boolean);
+    return full.length ? names.filter(n => !/^(FGr|Tr|FZ)\s/.test(n) && !full.includes(n)).concat(full) : names;
+  }
   async function loadPersonals() {
     if (bld.loadingPers) return;
     bld.loadingPers = true;
@@ -3469,7 +3490,7 @@
           if (!fixedId && fixed) state.vehicles.forEach((v, id) => { if (!fixedId && v.building === b.id && v.caption === fixed) fixedId = id; });
           persons.push({
             name: txt(td[1]), bid: b.id, fixed, fixedId, status: txt(td[4]),
-            trainings: txt(td[2]).split(',').map(x => x.trim()).filter(Boolean),
+            trainings: rowTrainings(tr, txt(td[2])), pid: (tr.innerHTML.match(/\/personals\/(\d+)/) || [])[1] || '',
           });
         });
         await new Promise(r => setTimeout(r, 150));
@@ -3478,7 +3499,7 @@
       bld.personalsAt = Date.now();
       rebuildPersonals();
       await loadCourses();
-      safeSet(PERS_KEY, JSON.stringify({ at: bld.personalsAt, persons: bld.persons, courses: bld.courses }));
+      safeSet(PERS_KEY, JSON.stringify({ v: 2, at: bld.personalsAt, persons: bld.persons, courses: bld.courses }));
     } catch (err) {
       console.warn('[LSS-Leitstelle] Personal konnte nicht geladen werden', err);
     } finally {
@@ -3539,7 +3560,8 @@
     await loadBuildings(true);
     await loadVehicleMeta(false);
     renderBuildingsView();
-    if (bld.tab === 'lehrgaenge' || bld.tab === 'personal') ensurePersons();
+    if (['lehrgaenge', 'personal', 'ausbau'].includes(bld.tab)) ensurePersons();
+    if (bld.tab === 'ausbau') loadCredits();
   }
 
   function vehiclesByBuilding() {
@@ -3586,11 +3608,12 @@
   }
 
   function renderBuildingsView() {
-    if (state.mode !== 'gebaeude') return;
+    if (!bldVisible()) return;
     const top = `<div class="lst-b-top">
         <button type="button" data-lst-btab="gebaeude" class="${bld.tab === 'gebaeude' ? 'lst-on' : ''}">Gebäude</button>
         <button type="button" data-lst-btab="lehrgaenge" class="${bld.tab === 'lehrgaenge' ? 'lst-on' : ''}">Lehrgänge</button>
         <button type="button" data-lst-btab="personal" class="${bld.tab === 'personal' ? 'lst-on' : ''}">Personal</button>
+        <button type="button" data-lst-btab="ausbau" class="${bld.tab === 'ausbau' ? 'lst-on' : ''}">Ausbau${extOpenCount() ? ` (${extOpenCount()})` : ''}</button>
         <button type="button" data-lst-btab="statistik" class="${bld.tab === 'statistik' ? 'lst-on' : ''}">Statistik</button>
         <button type="button" data-lst-breload="1" title="Gebäude, Fahrzeuge und Personal neu vom Spiel laden" ${bld.reloading ? 'disabled' : ''}>${bld.reloading ? '⏳ lädt …' : '↻ Aktualisieren'}</button>
         <small class="lst-muted" title="Gebäude werden jede Minute, Fahrzeuge alle 2 Minuten automatisch neu geladen">${buildingsLoadedAt ? 'Stand ' + new Date(buildingsLoadedAt).toLocaleTimeString('de-DE') : ''}</small>
@@ -3602,7 +3625,7 @@
       </div>`;
     const active = document.activeElement && document.activeElement.id === 'lst-b-search';
     bldView.innerHTML = top + (bld.tab === 'gebaeude' ? renderBuildingsTab() : bld.tab === 'personal' ? renderPersonalTab()
-      : bld.tab === 'statistik' ? renderStatsTab() : renderTrainingsTab());
+      : bld.tab === 'statistik' ? renderStatsTab() : bld.tab === 'ausbau' ? renderExtTab() : renderTrainingsTab());
     if (active) { const s = document.getElementById('lst-b-search'); s.focus(); s.setSelectionRange(s.value.length, s.value.length); }
   }
 
@@ -3727,6 +3750,142 @@
       <table><thead><tr><th class="lst-nosort"></th><th class="lst-nosort">Fahrzeug</th><th class="lst-nosort">braucht</th>
         <th class="lst-nosort">fest besetzt</th><th class="lst-nosort">Ausgebildete frei an der Wache</th><th class="lst-nosort">Hinweis</th></tr></thead>
       <tbody>${rows}</tbody></table></details>`;
+  }
+
+  // ---------- Ausbau-Assistent: Welche Fahrzeuge gehören zu einer Erweiterung, was fehlt, reicht das Personal? ----------
+  // Schlüssel: Gebäudetyp → type_id der Erweiterung; Zuordnung laut Fahrzeugmarkt des Spiels.
+  // all = alle gehören dazu, opt = zusätzlich möglich, any = mindestens eines davon
+  const EXT_VEHICLES = {
+    9: {
+      0: { all: [41, 110] }, 5: { all: [41, 110] }, 1: { all: [40] }, 6: { all: [40] }, 4: { all: [39] },
+      2: { all: [42, 43, 45], opt: [44] }, 3: { all: [65, 66, 67, 68], opt: [69] }, 7: { all: [93], opt: [92] },
+      8: { all: [100, 101, 123, 102] }, 9: { all: [109] }, 10: { all: [122, 112] }, 11: { all: [124] }, 12: { all: [125] },
+      13: { all: [144, 145, 146, 147, 148] }, 14: { all: [177, 176, 178] }, 15: { all: [181, 182, 183] },
+    },
+    6: { 10: { any: [94] }, 11: { any: [98] }, 16: { any: [184] } },
+    12: { 0: { any: [59] }, 1: { any: [60] } },
+    0: { 13: { any: [83, 84, 85, 86] }, 16: { any: [114] }, 25: { any: [162, 163] } },
+  };
+  const EXT_BASE = { 9: { all: [39] } };   // 1. Technischer Zug: Bergungsgruppe ist von Anfang an dabei
+  function extPlan() {
+    const T = bld.meta ? bld.meta.types : {};
+    const vb = vehiclesByBuilding(), out = [];
+    state.buildings.forEach(b => {
+      const map = EXT_VEHICLES[b.building_type === 18 ? 0 : b.building_type];
+      if (!map) return;
+      const own = {};
+      (vb.get(b.id) || []).forEach(v => { own[v.type] = (own[v.type] || 0) + 1; });
+      const take = t => { if (own[t] > 0) { own[t]--; return true; } return false; };
+      const exts = (b.extensions || []).filter(e => map[e.type_id]).map(e => {
+        const end = e.available === false ? Date.parse(e.available_at) || 0 : 0;
+        return { caption: e.caption, end, off: e.enabled === false, spec: map[e.type_id] };
+      });
+      if (EXT_BASE[b.building_type]) exts.unshift({ caption: '1. Technischer Zug: Bergungsgruppe', end: 0, off: false, spec: EXT_BASE[b.building_type] });
+      exts.sort((a, c) => a.end - c.end);
+      // Leute der Wache ohne festes Fahrzeug, wenige Lehrgänge zuerst – Mehrfach-Ausgebildete bleiben möglichst lange übrig
+      const here = bld.persons.filter(p => p.bid === b.id);
+      const pool = here.filter(p => !p.fixed && personStatus(p.status) !== 'school').sort((a, c) => a.trainings.length - c.trainings.length);
+      const inSchool = here.filter(p => personStatus(p.status) === 'school').length;
+      const untrained = pool.filter(p => !p.trainings.length).length;
+      const pull = (f, n) => { const got = []; for (let i = 0; i < pool.length && got.length < n;) { if (f(pool[i])) got.push(pool.splice(i, 1)[0]); else i++; } return got; };
+      const cards = [];
+      exts.forEach(x => {
+        const missing = (x.spec.all || []).filter(t => !take(t));
+        if (x.spec.any && !x.spec.any.some(t => own[t])) missing.push(...x.spec.any);
+        const opt = (x.spec.opt || []).filter(t => !take(t));
+        if (!missing.length) return;
+        const veh = missing.map(t => {
+          const m = T[t] || { name: 'Typ ' + t, max: 0, min: 0, needs: [], price: null };
+          return { t, m, seats: m.max || 0, min: m.min || 1, needs: m.needs || [], crew: [], ok: true };
+        });
+        cards.push({ b, ...x, any: !!x.spec.any, veh, opt, untrained, inSchool, lack: {} });
+      });
+      // 1. Runde: Plätze mit Lehrgang für alle Erweiterungen, 2. Runde: einfache Plätze mit dem Rest
+      cards.forEach(c => c.veh.forEach(v => v.needs.forEach(nd => {
+        if (!v.seats) return;
+        const n = nd.n || v.seats, got = pull(p => p.trainings.some(q => sameTraining(q, nd.t)), n);
+        v.crew.push(...got);
+        if (got.length < n) c.lack[nd.t] = (c.lack[nd.t] || 0) + n - got.length;
+        if (got.length < (nd.n || v.min)) v.ok = false;
+      })));
+      cards.forEach(c => c.veh.forEach(v => {
+        if (!v.seats || v.needs.some(nd => !nd.n)) return;
+        v.crew.push(...pull(() => true, v.seats - v.crew.length));
+      }));
+      cards.forEach(c => {
+        c.veh.forEach(v => { v.lvl = !v.seats ? 'none' : v.ok && v.crew.length >= v.seats ? 'green' : v.ok && v.crew.length >= v.min ? 'yellow' : 'red'; });
+        // Ausgebildete, die fest auf einem Fahrzeug sitzen, das diesen Lehrgang gar nicht braucht
+        c.lack = Object.entries(c.lack).map(([t, n]) => ({ t, n, elsewhere: here.filter(p => {
+          if (!p.fixed || !p.trainings.some(q => sameTraining(q, t))) return false;
+          const v = p.fixedId && state.vehicles.get(p.fixedId), m = v && T[v.type];
+          return !!m && !(m.needs || []).length;
+        }) }));
+        out.push(c);
+      });
+    });
+    return out.sort((a, c) => a.end - c.end);
+  }
+  function extOpenCount() { return bld.meta && state.vehicles.size ? extPlan().filter(x => !x.end).length : 0; }
+  async function loadCredits() {
+    try { bld.credits = Number((await fetch('/api/credits', { credentials: 'same-origin', cache: 'no-store' }).then(r => r.json())).credits_user_current); } catch (_) { return; }
+    if (bld.tab === 'ausbau') renderBuildingsView();
+  }
+  function renderExtTab() {
+    if (!bld.meta || !state.buildings.length) return '<div class="lst-b-body">Lade Fahrzeugdaten …</div>';
+    const q = bld.search.toLowerCase();
+    const plan = extPlan().filter(x => !q || (x.caption + ' ' + x.b.caption).toLowerCase().includes(q));
+    const cost = l => l.filter(x => !x.any).reduce((s, x) => s + x.veh.reduce((y, v) => y + (v.m.price || 0), 0), 0);
+    const off = state.buildings.filter(b => EXT_VEHICLES[b.building_type]).flatMap(b => (b.extensions || []).filter(e => e.available !== false && e.enabled === false).map(e => ({ b, e })));
+    const now = plan.filter(x => !x.end), later = plan.filter(x => x.end);
+    const havePers = !!bld.personalsAt;
+    const dot = { red: '🔴', yellow: '🟡', green: '🟢', none: '⚪' };
+    const day = 24 * 3600 * 1000;
+    const COURSE_MAX = 10;   // Teilnehmer je Lehrgang laut Schule
+    const lackHtml = (x, l) => {
+      const c = courseFor(l.t), who = l.elsewhere;
+      let txt = '';
+      if (c) {
+        const sch = state.buildings.find(b => b.id === c.schoolId) || {};
+        const rooms = 1 + (sch.extensions || []).filter(e => /klassenraum/i.test(e.caption) && e.available !== false).length;
+        const courses = Math.ceil(l.n / COURSE_MAX), days = Math.ceil(courses / rooms) * c.days, running = (sch.schoolings || []).length;
+        const latest = x.end - days * day;
+        txt = `${courses > 1 ? `${courses} Lehrgänge (je höchstens ${COURSE_MAX} Leute, ${c.days} Tage)${days > c.days ? `, nacheinander ${days} Tage` : ''}` : `Lehrgang ${c.days} Tage`}, `
+          + (x.end && latest > Date.now() ? `spätestens starten: ${fmtWhen(latest)}` : `bei Start jetzt fertig am ${fmtWhen(Date.now() + days * day)}`)
+          + (running >= rooms ? ' · Schule gerade belegt' : '') + ` · <a data-lst-bopen="${c.schoolId}">Schule öffnen</a>`;
+      }
+      return `<div><span class="lst-warn">Es fehlen ${l.n} mit „${esc(l.t)}“</span>${txt ? `<br><small>${txt}</small>` : ''}${
+        who.length ? `<br><small>${who.length} mit diesem Lehrgang ${who.length > 1 ? 'sitzen' : 'sitzt'} fest auf Fahrzeugen, die ihn nicht brauchen: ${who.map(p => `${esc(p.name)}${p.pid ? ` (${p.pid})` : ''} – ${esc(p.fixed)}`).join(', ')}</small>` : ''}</div>`;
+    };
+    const card = x => {
+      const rows = x.veh.map(v => {
+        const who = v.crew.map(p => esc(p.name) + (p.pid ? ` (${p.pid})` : '')).join(', ');
+        const crew = !v.seats ? 'Anhänger, ohne eigene Besatzung' : !havePers ? `${v.seats} Plätze` : `${dot[v.lvl]} ${v.crew.length} von ${v.seats} Plätzen besetzbar`;
+        return `<div class="lst-x-veh"><div><b>${esc(v.m.name)}</b>${v.m.price ? ` <small class="lst-muted">${fmtNum(v.m.price)} Cr</small>` : ''}</div><div>${crew}${
+          havePers && v.crew.length ? `<details><summary>Vorschlag Besatzung</summary><small>${who}</small></details>` : ''}</div></div>`;
+      }).join('') + (havePers ? x.lack.map(l => lackHtml(x, l)).join('') : '');
+      const lackAny = havePers && (x.lack.length || x.veh.some(v => v.seats && v.crew.length < v.seats));
+      return `<div class="lst-x-card ${x.end ? '' : 'lst-x-now'}"><div class="lst-x-head"><span><b>${esc(x.caption)}</b><br><small class="lst-b-name" data-lst-bopen="${x.b.id}">${esc(String(x.b.caption).trim())}</small></span>
+          <span>${x.end ? '⏳ fertig ' + fmtWhen(x.end) : '✅ fertig'}</span></div>
+        ${x.any && x.veh.length > 1 ? '<small class="lst-muted">Eines dieser Fahrzeuge genügt:</small>' : ''}${rows}
+        ${x.opt.length ? `<small class="lst-muted">Zusätzlich möglich: ${x.opt.map(t => esc((bld.meta.types[t] || {}).name || 'Typ ' + t)).join(', ')}</small>` : ''}
+        ${lackAny ? `<small class="lst-muted">An der Wache frei und ohne Lehrgang: ${x.untrained}${x.inSchool ? ` · gerade im Lehrgang: ${x.inSchool}` : ''}</small>` : ''}
+        ${x.off && !x.end ? '<small class="lst-warn">Die Erweiterung ist im Spiel ausgeschaltet.</small>' : ''}
+        ${x.end ? '' : `<div><button type="button" data-lst-market="${x.b.id}">Fahrzeugmarkt öffnen</button></div>`}</div>`;
+    };
+    return `<div class="lst-b-tiles">
+        <div class="lst-b-tile"><b class="${now.length ? 'lst-warn' : 'lst-ok'}">${now.length}</b><small>fertige Erweiterungen ohne vollständige Fahrzeuge${now.length ? ` · ${fmtNum(cost(now))} Cr` : ''}</small></div>
+        <div class="lst-b-tile"><b>${later.length}</b><small>noch im Bau${later.length ? ` · danach ${fmtNum(cost(later))} Cr für Fahrzeuge` : ''}</small></div>
+        ${bld.credits !== undefined ? `<div class="lst-b-tile"><b>${fmtNum(bld.credits)}</b><small>Credits auf dem Konto</small></div>` : ''}
+      </div>
+      <div class="lst-b-body">
+        ${havePers ? '' : `<p>${bld.loadingPers ? esc(bld.progress) : 'Für die Besatzung wird das Personal einmal eingelesen. <button type="button" data-lst-bpers="1">Jetzt einlesen</button>'}</p>`}
+        ${now.length ? `<h3>Jetzt kaufen</h3><div class="lst-x-grid">${now.map(card).join('')}</div>` : ''}
+        ${later.length ? `<h3>Als Nächstes fertig</h3><div class="lst-x-grid">${later.map(card).join('')}</div>` : ''}
+        ${plan.length ? '' : '<p class="lst-ok">Alles erledigt: Zu jeder fertigen Erweiterung sind die Fahrzeuge da.</p>'}
+        ${off.length ? `<h3>Im Spiel ausgeschaltet</h3><p>${off.map(o => `<span class="lst-b-name" data-lst-bopen="${o.b.id}">${esc(String(o.b.caption).trim())}</span>: ${esc(o.e.caption)}`).join('<br>')}</p>` : ''}
+        <p class="lst-muted">Kaufen und zuweisen musst du selbst. Leute werden der Reihe nach verplant, niemand doppelt. Neue Fahrzeuge danach mit
+          <button type="button" data-lst-assist="*">Zuweisungs-Assistent</button> besetzen.</p>
+      </div>`;
   }
 
   function renderPersonalTab() {
@@ -3934,13 +4093,14 @@
   }
 
   bldView.addEventListener('click', e => {
-    const t = e.target.closest('[data-lst-btab],[data-lst-bfilter],[data-lst-bsort],[data-lst-bopen],[data-lst-breload],[data-lst-bpers]');
+    const t = e.target.closest('[data-lst-btab],[data-lst-bfilter],[data-lst-bsort],[data-lst-bopen],[data-lst-breload],[data-lst-bpers],[data-lst-market]');
     if (!t) return;
     e.preventDefault();
     if (t.dataset.lstBtab) {
       bld.tab = t.dataset.lstBtab;
       renderBuildingsView();
-      if (bld.tab === 'lehrgaenge' || bld.tab === 'personal') ensurePersons();
+      if (['lehrgaenge', 'personal', 'ausbau'].includes(bld.tab)) ensurePersons();
+      if (bld.tab === 'ausbau') { loadCredits(); loadVehicles(); }
     } else if (t.dataset.lstBfilter) { bld.filter = t.dataset.lstBfilter; renderBuildingsView(); }
     else if (t.dataset.lstBsort) {
       const k = t.dataset.lstBsort;
@@ -3948,6 +4108,8 @@
       renderBuildingsView();
     } else if (t.dataset.lstBopen) {
       if (typeof window.lightboxOpen === 'function') window.lightboxOpen('/buildings/' + t.dataset.lstBopen);
+    } else if (t.dataset.lstMarket) {
+      if (typeof window.lightboxOpen === 'function') window.lightboxOpen('/buildings/' + t.dataset.lstMarket + '/vehicles/new');
     } else if (t.dataset.lstBreload) {
       if (bld.reloading) return;
       bld.reloading = true; renderBuildingsView();
@@ -4928,7 +5090,7 @@
         await new Promise(res => setTimeout(res, 350));
       }
     }
-    safeSet(PERS_KEY, JSON.stringify({ at: bld.personalsAt, persons: bld.persons, courses: bld.courses }));
+    safeSet(PERS_KEY, JSON.stringify({ v: 2, at: bld.personalsAt, persons: bld.persons, courses: bld.courses }));
     return { ok, fail };
   }
 
