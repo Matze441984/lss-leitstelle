@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         LSS Leitstellenansicht
 // @namespace    https://eihsing360.de/lss
-// @version      1.29.0
+// @version      1.30.0
 // @description  Leitstellenspiel.de als Leitstelle: zwei Fenster (#dispo + #karte), ein Bildschirm (#einzel) oder Handy (#handy), Gebäude-/Lehrgangsübersicht (#gebaeude). Einsatzhelfer mit Engpass-Warnung, KH-Betten, Fahrzeug-Benennung, Töne, zwei Designs.
 // @author       Matze
 // @match        https://www.leitstellenspiel.de/
@@ -28,7 +28,7 @@
   // Skript eine neuere Fassung von GitHub, merkt sie sich und startet sie beim nächsten Laden statt der eingebauten.
   // Rückfall: stürzt die neue Fassung ab, wird sie übersprungen und die eingebaute läuft.
   // ===========================================================================
-  const SELF_VERSION = '1.29.0';   // muss mit @version oben übereinstimmen
+  const SELF_VERSION = '1.30.0';   // muss mit @version oben übereinstimmen
   const UPD = { code: 'lst-upd-code', ver: 'lst-upd-ver', fail: 'lst-upd-fail', bad: 'lst-upd-bad',
     url: 'https://raw.githubusercontent.com/Matze441984/lss-leitstelle/main/lss-leitstelle.user.js' };
   function lsGet(k) { try { return localStorage.getItem(k); } catch (_) { return null; } }
@@ -1883,6 +1883,73 @@
     'ignore_aao', 'vehicle_type_ignore_default_aao', 'tractive_vehicle_id', 'tractive_building_random', 'trailer_vehicle_id',
     'at_staging_area', 'autocomplete', 'possible_tractive', 'vehicle_type_id', 'checked', 'style', 'disabled']);
 
+  // ---------- Mindestpersonal und Pumpenleistung ----------
+  const PERS_LABEL = { fire: 'Feuerwehrleute', pol: 'Polizisten', thw: 'THW-Kräfte', rd: 'Rettungsdienst' };
+  function persCat(txt) {
+    if (/feuerwehr/i.test(txt)) return 'fire';
+    if (/polizei|polizist/i.test(txt)) return 'pol';
+    if (/thw/i.test(txt)) return 'thw';
+    if (/rettungsdienst/i.test(txt)) return 'rd';
+    return null;
+  }
+  const RD_TYPES = new Set([28, 29, 31, 38, 55, 56, 58, 59, 60, 73, 74, 97]);
+  const catOfBuildingType = t => ([0, 18].includes(t) ? 'fire' : [6, 11, 13, 17, 19].includes(t) ? 'pol' : t === 9 ? 'thw' : [2, 5, 12, 20].includes(t) ? 'rd' : null);
+  function catOfVehicle(vid, type) {
+    if (RD_TYPES.has(Number(type))) return 'rd';
+    const bCat = v => { const b = v && state.buildings.find(x => x.id === v.building); return b ? catOfBuildingType(b.building_type) : null; };
+    const own = bCat(state.vehicles.get(Number(vid)));
+    if (own) return own;
+    // Fremdes Fahrzeug (Verband): wie ein eigenes desselben Typs, sonst laut Fahrzeugmarkt
+    for (const v of state.vehicles.values()) if (v.type === Number(type)) { const c = bCat(v); if (c) return c; }
+    const m = bld.meta && bld.meta.types && bld.meta.types[type];
+    return m && m.bts ? m.bts.map(catOfBuildingType).find(Boolean) || null : null;
+  }
+  // Personal vor Ort / auf Anfahrt / gewählt, getrennt nach Organisation
+  function crewSum(doc) {
+    const sum = {};
+    const add = (cat, key, n) => { if (!cat || !n) return; const o = sum[cat] || (sum[cat] = { on: 0, drv: 0, sel: 0 }); o[key] += n; };
+    ['mission_vehicle_at_mission', 'mission_vehicle_driving'].forEach(id => {
+      const table = doc.getElementById(id);
+      if (!table) return;
+      const col = [...table.querySelectorAll('thead th')].findIndex(th => th.querySelector('img[title="Besatzung"]'));
+      table.querySelectorAll('tbody tr').forEach(tr => {
+        const a = tr.querySelector('a[href^="/vehicles/"][vehicle_type_id]');
+        if (!a) return;
+        const vid = Number((a.getAttribute('href').match(/\d+/) || [])[0]);
+        const cell = col >= 0 && tr.children[col] ? parseInt(tr.children[col].textContent, 10) : NaN;
+        const own = state.vehicles.get(vid);
+        const n = isNaN(cell) ? (own && own.crew) || 0 : cell;
+        const f = tr.querySelector('.building_list_fms');
+        add(catOfVehicle(vid, a.getAttribute('vehicle_type_id')), f && /building_list_fms_3\b/.test(f.className) ? 'drv' : 'on', n);
+      });
+    });
+    doc.querySelectorAll('.vehicle_checkbox:checked').forEach(cb => {
+      const v = state.vehicles.get(Number(cb.value));
+      add(catOfVehicle(cb.value, cb.getAttribute('vehicle_type_id')), 'sel', (v && v.crew) || 0);
+    });
+    return sum;
+  }
+  function persNeeds(doc, help, crew) {
+    const needs = new Map();
+    ((help.info && help.info.pers) || []).forEach(x => needs.set(x.cat, { ...x }));
+    // Ausdrückliche Nachforderung: vor Ort + was laut Spiel noch fehlt
+    const mt = doc.getElementById('missing_text');
+    const m = mt && mt.textContent.replace(/\s+/g, ' ').match(/Fehlendes Personal:\s*(.+?)(?:Fehlende |Uns fehlt|Fehlendes Material|$)/i);
+    const live = new Set();
+    if (m) m[1].split(',').map(x => x.trim().match(/^(\d+)x?\s+(.+?)\.?$/)).filter(Boolean).forEach(x => {
+      if (!GENERIC_PERSONNEL.test(x[2].trim())) return;
+      const cat = persCat(x[2]);
+      if (!cat) return;
+      live.add(cat);
+      needs.set(cat, { cat, n: ((crew[cat] || {}).on || 0) + Number(x[1]), live: true });
+    });
+    // Schon Kräfte vor Ort und das Spiel fordert keine weiteren → reicht
+    needs.forEach((x, cat) => { const on = (crew[cat] || {}).on || 0; if (!live.has(cat) && on && on < x.n) { x.n = on; x.enough = true; } });
+    return [...needs.values()];
+  }
+  // Leistung einer Schmutzwasserpumpe in l/min (Anh SwPu, Anh 7)
+  function pumpOf(a) { return !a ? 0 : Number(a.water_damage_pump_value_only_pumps) || (a.vt_101 ? 15000 : a.vt_102 ? 12400 : 0); }
+
   function parseHelpPage(html) {
     const d = new DOMParser().parseFromString(html, 'text/html');
     const rows = [];
@@ -1892,10 +1959,18 @@
     });
     const res = { reqs: [], probs: {}, info: {}, flags: {}, unknownRows: [] };
     // Zeilen der Hilfeseite mit Zahl, die keine Fahrzeuge sind (Voraussetzungen, Patienten, Wasser …)
-    const NO_VEHICLE = /^(Benötigte|Voraussetzung|Min\.|Max\.|Mindest|Maximale|Anzahl an|Wahrscheinlichkeit|Betroffene|Fachzug |Fachgruppe |Dauer|Credits|Wasser|Sonderlöschmittelbedarf)|Anforderungswahrscheinlichkeit$/i;
+    const NO_VEHICLE = /^(Benötigte|Voraussetzung|Min\.|Max\.|Mindest|Maximale|Anzahl an|Wahrscheinlichkeit|Betroffene|Fachzug |Fachgruppe |Dauer|Durchschnittliche|Credits|Wasser|Sonderlöschmittelbedarf)|Anforderungswahrscheinlichkeit$/i;
     const num = v => { const n = parseInt(String(v).replace(/\./g, ''), 10); return isNaN(n) ? null : n; };
     rows.forEach(([label, value]) => {
-      if (/^Benötigte Minimum/i.test(label)) { res.info.personnel = value; return; }
+      // Mindestpersonal: "Benötigte Minimum Feuerwehrleute: Zwischen 25 und 75" bzw. "Durchschnittliche min. Personalanzahl (THW): 18".
+      // Den genauen Bedarf verrät das Spiel erst vor Ort – geplant wird mit der Mitte der Spanne.
+      if (/^Benötigte Minimum|^Durchschnittliche min\. Personal/i.test(label)) {
+        const cat = persCat(label), z = (value.match(/\d[\d.]*/g) || []).map(x => Number(x.replace(/\./g, '')));
+        if (cat && z.length) (res.info.pers = res.info.pers || []).push({ cat, n: Math.ceil((z[0] + z[z.length - 1]) / 2), range: z.length > 1 ? `${z[0]}–${z[1]}` : '' });
+        else res.info.personnel = value;
+        return;
+      }
+      if (/^Min\. Pumpenleistung/i.test(label)) { res.info.pumpMin = num(value); return; }
       // Diese Fahrzeuge nennt die Hilfeseite ohne "Benötigte" davor
       if (/^(LKW K ?9|BRmG R|Anhänger Drucklufterzeugung|Anh DLE)$/i.test(label)) {
         const n = num(value);
@@ -2012,7 +2087,9 @@
     doc.querySelectorAll('.vehicle_checkbox[vehicle_type_id]').forEach(cb => {
       const t = cb.getAttribute('vehicle_type_id');
       if (!state.typeAttrs[t]) { state.typeAttrs[t] = attrsFromCheckbox(cb); changed = true; }
-      else if (Number(cb.getAttribute('foam_amount')) > 0 && !state.typeAttrs[t].foam_amount) { state.typeAttrs[t].foam_amount = cb.getAttribute('foam_amount'); changed = true; }
+      const pv = 'water_damage_pump_value_only_pumps';
+      if (Number(cb.getAttribute(pv)) > 0 && !state.typeAttrs[t][pv]) { state.typeAttrs[t][pv] = cb.getAttribute(pv); changed = true; }
+      if (Number(cb.getAttribute('foam_amount')) > 0 && !state.typeAttrs[t].foam_amount) { state.typeAttrs[t].foam_amount = cb.getAttribute('foam_amount'); changed = true; }
     });
     if (changed) safeSet(KEYS.typeAttrs, JSON.stringify(state.typeAttrs));
   }
@@ -2106,6 +2183,30 @@
         Sonderlöschmittel <span class="lst-h-n">${fmtNum(fNeed)} l</span><small>${fmtNum(total)} l</small></span>`;
     }
 
+    // Pumpenleistung (nur Schmutzwasserpumpen)
+    let extraMissing = false;
+    const pNeed = Number(help.info.pumpMin) || 0;
+    if (pNeed) {
+      const sumP = l => l.reduce((x, a) => x + pumpOf(a), 0);
+      const have = sumP(v.onScene) + sumP(v.driving), total = have + sumP(v.selected);
+      if (total < pNeed) extraMissing = true;
+      waterHtml += `<span class="lst-h-item ${have >= pNeed ? 'lst-h-ok' : total >= pNeed ? 'lst-h-sel' : 'lst-h-miss'}" title="Leistung der Schmutzwasserpumpen vor Ort/Anfahrt + gewählt">
+        Pumpenleistung <span class="lst-h-n">${fmtNum(pNeed)} l/min</span><small>${fmtNum(total)} l/min</small></span>`;
+    }
+    // Mindestpersonal
+    const crew = crewSum(doc);
+    persNeeds(doc, help, crew).forEach(x => {
+      const c = crew[x.cat] || { on: 0, drv: 0, sel: 0 }, have = c.on + c.drv, total = have + c.sel;
+      if (total < x.n) extraMissing = true;
+      const parts = [];
+      if (c.on) parts.push(`vor Ort ${c.on}`);
+      if (c.drv) parts.push(`Anfahrt ${c.drv}`);
+      if (c.sel) parts.push(`gewählt ${c.sel}`);
+      if (total < x.n) parts.push(`fehlt ${x.n - total}`);
+      waterHtml += `<span class="lst-h-item ${have >= x.n ? 'lst-h-ok' : total >= x.n ? 'lst-h-sel' : 'lst-h-miss'}" title="${x.live ? 'Vom Spiel nachgefordert' : x.enough ? 'Personal vor Ort reicht dem Spiel' : 'Das Spiel verlangt eine Zahl aus dieser Spanne – geplant wird mit der Mitte' + (x.range ? ' (' + x.range + ')' : '')}">
+        <span class="lst-h-n">${x.live || x.enough ? '' : 'ca. '}${x.n}×</span> ${PERS_LABEL[x.cat]}${x.live ? ' <small>(nachgef.)</small>' : x.range && !x.enough ? ` <small>(${x.range})</small>` : ''}${parts.length ? ` <small>${parts.join(' · ')}</small>` : ''}</span>`;
+    });
+
     const meta = [];
     if (help.info.credits) meta.push(`<b>${fmtNum(help.info.credits)}</b> Credits`);
     if (help.info.patMax) meta.push(`Patienten ${help.info.patMin ? help.info.patMin + '–' : 'bis '}<b>${help.info.patMax}</b>`);
@@ -2122,7 +2223,7 @@
         <span class="lst-h-n">${r.n}×</span> ${esc(r.label)}${r.prob ? ` <small>(${r.prob} %)</small>` : ''}${r.live ? ' <small title="Vom Spiel nachgefordert">(nachgef.)</small>' : ''}${detail ? ` <small>${detail}</small>` : ''}</span>`
     ).join('') + waterHtml;
 
-    const anyMissing = foamMissing || items.some(i => i.cls === 'lst-h-miss' && !(i.r.prob && i.r.prob < 50));
+    const anyMissing = foamMissing || extraMissing || items.some(i => i.cls === 'lst-h-miss' && !(i.r.prob && i.r.prob < 50));
     const btn = `<button type="button" class="lst-h-btn" data-lst-select="1"${anyMissing ? '' : ' disabled'}
       title="Hakt die fehlenden Fahrzeuge an (jeweils das nächste passende). Alarmieren musst du selbst.">Fehlendes auswählen</button>`
       + ` <button type="button" class="lst-h-btn lst-h-reset" data-lst-hreset="1"${doc.querySelector('.vehicle_checkbox:checked') ? '' : ' disabled'}
@@ -2138,7 +2239,7 @@
   }
 
   // Fehlendes Personal mit Lehrgang ("Fehlendes Personal: 1 GW-Gefahrgut") -> passende Fahrzeuge vorschlagen
-  const GENERIC_PERSONNEL = /^(feuerwehrleute|feuerwehrmann|rettungsdienstler|rettungsdienst|polizisten|polizist|thwler|thw-helfer|helfer|personal)$/i;
+  const GENERIC_PERSONNEL = /^(feuerwehrleute|feuerwehrmann|feuerwehrkräfte|thw-kräfte|rettungsdienstler|rettungsdienst|polizisten|polizist|thwler|thw-helfer|helfer|personal)$/i;
   // Bezeichnungen im Einsatz ("1 Einsatzleiter 2") -> Lehrgangsname am Personal
   const PERSONNEL_ALIAS = [
     [/einsatzleiter\s*2|elw\s*2/i, 'ELW 2'], [/höhenrett/i, 'Höhenrettung'], [/gefahrgut/i, 'GW-Gefahrgut'],
@@ -2151,7 +2252,7 @@
     const txt = mt ? mt.textContent.replace(/\s+/g, ' ') : '';
     const m = txt.match(/Fehlendes Personal:\s*(.+?)(?:Fehlende |Uns fehlt|Fehlendes Material|$)/i);
     if (!m) return '';
-    const needs = m[1].split(',').map(x => x.trim().match(/^(\d+)\s+(.+?)\.?$/)).filter(Boolean)
+    const needs = m[1].split(',').map(x => x.trim().match(/^(\d+)x?\s+(.+?)\.?$/)).filter(Boolean)
       .map(x => ({ n: Number(x[1]), t: x[2].trim() })).filter(x => !GENERIC_PERSONNEL.test(x.t));
     if (!needs.length) return '';
     if (!bld.personalsAt) {
@@ -2512,6 +2613,7 @@
     return '';
   }
 
+  const PERS_FILL = { fire: ['fire'], pol: ['grukw', 'fustw'], thw: ['gkw', 'thw_mzkw'], rd: ['rtw', 'ktw'] };
   function selectMissing(doc, help) {
     try { return selectMissingInner(doc, help); } finally { try { ensureTractives(doc); } catch (_) { /* egal */ } }
   }
@@ -2568,6 +2670,29 @@
           if (cand) { cand.cb.click(); continue; }
           notAvailable.add({ label: 'Sonderlöschmittel' });
         }
+      }
+      // Pumpenleistung auffüllen (nächste Pumpe, die den Rest deckt, sonst die stärkste)
+      const pRest = (Number(help.info.pumpMin) || 0) - [...v.onScene, ...v.driving, ...v.selected].reduce((x, a) => x + pumpOf(a), 0);
+      if (help.info.pumpMin && pRest > 0) {
+        const f = free().filter(c => pumpOf(c.attrs) > 0);
+        const cand = f.find(c => pumpOf(c.attrs) >= pRest) || f.sort((a, b) => pumpOf(b.attrs) - pumpOf(a.attrs))[0];
+        if (cand) { cand.cb.click(); continue; }
+        notAvailable.add({ label: `Pumpenleistung (es fehlen ${fmtNum(pRest)} l/min)` });
+      }
+      // Mindestpersonal auffüllen – mit den nächsten Mannschaftsfahrzeugen, höchstens 10 zusätzliche je Organisation
+      const added = {};
+      for (let g = 0; g < 45; g++) {
+        const crew = crewSum(doc);
+        const miss = persNeeds(doc, help, crew).map(x => { const c = crew[x.cat] || { on: 0, drv: 0, sel: 0 }; return { cat: x.cat, rest: x.n - c.on - c.drv - c.sel }; }).filter(x => x.rest > 0);
+        const next = miss.map(x => {
+          const crewOf = c => (state.vehicles.get(Number(c.cb.value)) || {}).crew || 0;
+          const f = (added[x.cat] || 0) >= 10 ? [] : free().filter(c => hasAny(c.attrs, PERS_FILL[x.cat]) && !c.trailer && !c.itw && crewOf(c) > 0 && catOfVehicle(c.cb.value, c.cb.getAttribute('vehicle_type_id')) === x.cat);
+          const pick = f.find(c => crewOf(c) >= 6) || f[0];
+          return pick ? { cat: x.cat, cb: pick.cb } : null;
+        }).find(Boolean);
+        if (next) { next.cb.click(); added[next.cat] = (added[next.cat] || 0) + 1; continue; }
+        miss.forEach(x => notAvailable.add({ label: `${PERS_LABEL[x.cat]} (es fehlen ${x.rest})` }));
+        break;
       }
       break;
     }
@@ -2818,6 +2943,7 @@
         sinceStore[v.id] = [v.fms_real, since];
         state.vehicles.set(v.id, {
           type: v.vehicle_type, fms: v.fms_real, building: v.building_id, caption: v.caption, since,
+          crew: v.assigned_personnel_count > 0 ? Number(v.assigned_personnel_count) : (v.max_personnel_override === null || v.max_personnel_override === undefined ? null : Number(v.max_personnel_override)),
           mission: v.target_type === 'mission' && v.target_id ? String(v.target_id) : null,
         });
       });
