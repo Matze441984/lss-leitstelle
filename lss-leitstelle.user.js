@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         LSS Leitstellenansicht
 // @namespace    https://eihsing360.de/lss
-// @version      1.28.1
+// @version      1.28.2
 // @description  Leitstellenspiel.de als Leitstelle: zwei Fenster (#dispo + #karte), ein Bildschirm (#einzel) oder Handy (#handy), Gebäude-/Lehrgangsübersicht (#gebaeude). Einsatzhelfer mit Engpass-Warnung, KH-Betten, Fahrzeug-Benennung, Töne, zwei Designs.
 // @author       Matze
 // @match        https://www.leitstellenspiel.de/
@@ -28,7 +28,7 @@
   // Skript eine neuere Fassung von GitHub, merkt sie sich und startet sie beim nächsten Laden statt der eingebauten.
   // Rückfall: stürzt die neue Fassung ab, wird sie übersprungen und die eingebaute läuft.
   // ===========================================================================
-  const SELF_VERSION = '1.28.1';   // muss mit @version oben übereinstimmen
+  const SELF_VERSION = '1.28.2';   // muss mit @version oben übereinstimmen
   const UPD = { code: 'lst-upd-code', ver: 'lst-upd-ver', fail: 'lst-upd-fail', bad: 'lst-upd-bad',
     url: 'https://raw.githubusercontent.com/Matze441984/lss-leitstelle/main/lss-leitstelle.user.js' };
   function lsGet(k) { try { return localStorage.getItem(k); } catch (_) { return null; } }
@@ -188,6 +188,8 @@
     { re: /^rüstwagen/i, attrs: ['rw', 'ab_ruest_rw'], short: 'RW' },
     { re: /^gw-a\b|^gw-atemschutz|^gerätewagen atemschutz/i, attrs: ['gwa'], short: 'GW-A' },
     { re: /^gw-öl|^gerätewagen öl/i, attrs: ['gwoel'], short: 'GW-Öl' },
+    { re: /^lüfter|^gw-lüfter/i, attrs: ['ventilation', 'vt_114'], short: 'Lüfter' },
+    { re: /^bahnrettungsfahrzeug/i, attrs: ['railway_fire', 'vt_162', 'vt_163'], short: 'Bahnrettung' },
     { re: /^gw-mess/i, attrs: ['gwmesstechnik'], short: 'GW-Mess' },
     { re: /^gw-gefahrgut/i, attrs: ['gwgefahrgut'], short: 'GW-G' },
     { re: /^gw-höhenrettung/i, attrs: ['gwhoehenrettung'], short: 'GW-H' },
@@ -211,6 +213,12 @@
     { re: /^funkstreifenwagen oder polizeimotorr/i, attrs: ['fustw_or_police_motorcycle'], short: 'FuStW/Krad' },
     { re: /^funkstreifenwagen|^fustw\b/i, attrs: ['fustw'], short: 'FuStW' },
     { re: /^grukw/i, attrs: ['grukw'], short: 'GruKw' },
+    // THW Führung und Kommunikation: 144 FüKW (THW), 145 FüKomKW, 146 Anh FüLa, 147 FmKW, 148 MTW-FGr K – muss vor dem FüKW der Polizei stehen
+    { re: /^fükw \(thw\)/i, attrs: ['vt_144'], short: 'FüKW (THW)' },
+    { re: /^fükomkw/i, attrs: ['vt_145'], short: 'FüKomKW' },
+    { re: /^anh(änger)? füla/i, attrs: ['vt_146'], short: 'Anh FüLa' },
+    { re: /^fmkw/i, attrs: ['vt_147'], short: 'FmKW' },
+    { re: /^mtw[- ]fgr k\b/i, attrs: ['vt_148'], short: 'MTW-FGr K' },
     { re: /^fükw|^fukw/i, attrs: ['fukw'], short: 'FüKW' },
     { re: /^lebefkw/i, attrs: ['lebefkw'], short: 'leBefKw' },
     { re: /^gefkw/i, attrs: ['gefkw'], short: 'GefKw' },
@@ -279,6 +287,9 @@
     86: { turboloescher: 1 },                                                         // Turbolöscher
     94: { k9: 1 },                                                                    // DHuFüKW
     110: { energy_supply: 1 },                                                        // NEA50
+    114: { ventilation: 1 },                                                          // GW-Lüfter
+    162: { rw: 1, ab_ruest_rw: 1, railway_fire: 1 },                                  // RW-Schiene
+    163: { fire: 1, rw: 1, ab_ruest_rw: 1, lf_only: 1, wasser_amount: 1460, water_damage_pump: 1, railway_fire: 1 }, // HLF Schiene
     112: { energy_supply_2: 1 },                                                      // NEA200
   };
 
@@ -1907,7 +1918,7 @@
   }
   function hasAny(attrs, keys) { return !!attrs && keys.some(k => attrs[k] && attrs[k] !== '0'); }
 
-  const VT_ONLY_TYPES = new Set(['184', '41', '98', '95', '73', '125', '126', '128', '129', '178', '141', '138', '140', '176', '177', '101', '102', '109', '181', '182', '183']); // Typen, die der Helfer allein über die Typnummer erkennt
+  const VT_ONLY_TYPES = new Set(['184', '41', '98', '95', '73', '125', '126', '128', '129', '178', '141', '138', '140', '176', '177', '101', '102', '109', '181', '182', '183', '144', '145', '146', '147', '148']); // Typen, die der Helfer allein über die Typnummer erkennt
   function collectVehicles(doc) {
     const onScene = [], driving = [], selected = [];
     doc.querySelectorAll('#mission_vehicle_at_mission tbody tr, #mission_vehicle_driving tbody tr').forEach(tr => {
