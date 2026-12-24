@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         LSS Leitstellenansicht
 // @namespace    https://eihsing360.de/lss
-// @version      1.31.1
+// @version      1.31.2
 // @description  Leitstellenspiel.de als Leitstelle: zwei Fenster (#dispo + #karte), ein Bildschirm (#einzel) oder Handy (#handy), Gebäude-/Lehrgangsübersicht (#gebaeude). Einsatzhelfer mit Engpass-Warnung, KH-Betten, Fahrzeug-Benennung, Töne, zwei Designs.
 // @author       Matze
 // @match        https://www.leitstellenspiel.de/
@@ -28,7 +28,7 @@
   // Skript eine neuere Fassung von GitHub, merkt sie sich und startet sie beim nächsten Laden statt der eingebauten.
   // Rückfall: stürzt die neue Fassung ab, wird sie übersprungen und die eingebaute läuft.
   // ===========================================================================
-  const SELF_VERSION = '1.31.1';   // muss mit @version oben übereinstimmen
+  const SELF_VERSION = '1.31.2';   // muss mit @version oben übereinstimmen
   const UPD = { code: 'lst-upd-code', ver: 'lst-upd-ver', fail: 'lst-upd-fail', bad: 'lst-upd-bad',
     url: 'https://raw.githubusercontent.com/Matze441984/lss-leitstelle/main/lss-leitstelle.user.js' };
   function lsGet(k) { try { return localStorage.getItem(k); } catch (_) { return null; } }
@@ -421,6 +421,14 @@
   /* Handy: Dialoge füllen die Breite, Zeilen brechen um statt abzuschneiden */
   body.lst-mode-handy #lst-names { left:6px; right:6px; width:auto; max-height:calc(100dvh - var(--lst-top, 70px) - var(--lst-tabs, 58px) - var(--lst-sb, 0px) - 20px); }
   body.lst-mode-handy #lst-names .lst-n-list { padding:4px 10px; }
+  /* Offenes Fenster: Sprechwunsch-Leiste weg, sonst liegt sie über den Knöpfen */
+  body.lst-mode-handy:has(#lst-names.lst-open) { --lst-sb:0px !important; }
+  body.lst-mode-handy:has(#lst-names.lst-open) #lst-sprechbar { display:none !important; }
+  body.lst-mode-handy #lst-names .lst-n-srow { grid-template-columns:1fr auto !important; gap:4px 8px; padding:8px 0; }
+  body.lst-mode-handy #lst-names .lst-n-srow > :nth-child(2) { grid-row:2; grid-column:1 / -1; }
+  body.lst-mode-handy #lst-names .lst-n-srow > :nth-child(1) { font-size:14px; }
+  body.lst-mode-handy #lst-names .lst-n-srow select { height:36px; font-size:14px; }
+  body.lst-mode-handy #lst-names .lst-n-long { display:none; }
   body.lst-mode-handy #lst-names .lst-n-rrow { grid-template-columns:1fr auto; grid-template-areas:"info btn" "mid btn"; row-gap:4px; padding:8px 0; }
   body.lst-mode-handy #lst-names .lst-n-rrow > :nth-child(1) { grid-area:info; }
   body.lst-mode-handy #lst-names .lst-n-rrow > :nth-child(2) { grid-area:mid; }
@@ -559,7 +567,7 @@
        border-radius:0 !important; box-sizing:border-box; }
   body.lst-mode-handy #lightbox_box iframe.lightbox_iframe { width:100% !important; height:calc(100% - 34px) !important; border:0 !important; }
   body.lst-mode-handy #lightbox_close { font-size:28px !important; padding:0 10px !important; }
-  body.lst-mode-handy #lst-names { left:6px; right:6px; width:auto; max-height:calc(100vh - var(--lst-top) - var(--lst-tabs) - 16px); }
+  body.lst-mode-handy #lst-names { left:6px; right:6px; width:auto; max-height:calc(100dvh - var(--lst-bar) - var(--lst-tabs) - 18px); }
   body.lst-theme-klassisch #lst-tabs { background:#fff; color:#555; border-top:1px solid #ccc; box-shadow:0 -1px 4px rgba(0,0,0,.15); }
   body.lst-theme-klassisch #lst-tabs button.lst-on { color:#c9302c; }
   body.lst-theme-leitstelle #lst-tabs { background:#0d141c; color:#78909c; border-top:2px solid #1f2d3a; }
@@ -4892,7 +4900,7 @@
         if (t) reserved[t.tid] = (reserved[t.tid] || 0) + 1;
         if (!r.sel) right += `<small class="lst-warn">kein passendes eigenes Ziel – bitte selbst wählen</small>`;
       }
-      return `<div class="lst-n-row" style="grid-template-columns:1fr 1.6fr auto">
+      return `<div class="lst-n-row lst-n-srow" style="grid-template-columns:1fr 1.6fr auto">
         <div class="lst-n-old" style="opacity:1"><b>${kindIcon} ${esc(r.caption)}</b></div>
         <div>${right}</div>
         <div>${r.mission ? `<button type="button" data-lst-sopen="${r.mission}" title="Einsatz öffnen">Einsatz</button>` : ''}
@@ -4901,7 +4909,7 @@
     const n = sprechBox.rows.filter(r => r.sel && r.state !== 'gesendet').length;
     namesBox.innerHTML = `<div class="lst-n-head">Sprechwünsche abarbeiten (${sprechBox.rows.length})</div>
       <div class="lst-n-list">${rowsHtml || '<div style="padding:8px 0">Kein Fahrzeug im Status 5.</div>'}</div>
-      <div class="lst-n-foot"><span>Vorschlag: nächstes eigenes Ziel mit freiem Platz (KH mit passender Fachabteilung, Zelle bzw. nächstes Zugfahrzeug für Abrollbehälter). Verbandsziele kosten Gebühr und werden nur genommen, wenn du sie auswählst.</span>
+      <div class="lst-n-foot"><span><i class="lst-n-long" style="font-style:normal">Vorschlag: nächstes eigenes Ziel mit freiem Platz (KH mit passender Fachabteilung, Zelle bzw. nächstes Zugfahrzeug für Abrollbehälter). </i>Verbandsziele kosten Gebühr und werden nur genommen, wenn du sie auswählst.</span>
         <button type="button" data-lst-s5reload="1">↻</button>
         <button type="button" data-lst-s5go="1" ${n && !sprechBox.busy ? '' : 'disabled'}>${sprechBox.busy ? 'schicke …' : `${n} losschicken`}</button>
         <button type="button" data-lst-nclose="1">Schließen</button></div>`;
