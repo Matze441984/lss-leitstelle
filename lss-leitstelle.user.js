@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         LSS Leitstellenansicht
 // @namespace    https://eihsing360.de/lss
-// @version      1.31.0
+// @version      1.31.1
 // @description  Leitstellenspiel.de als Leitstelle: zwei Fenster (#dispo + #karte), ein Bildschirm (#einzel) oder Handy (#handy), Gebäude-/Lehrgangsübersicht (#gebaeude). Einsatzhelfer mit Engpass-Warnung, KH-Betten, Fahrzeug-Benennung, Töne, zwei Designs.
 // @author       Matze
 // @match        https://www.leitstellenspiel.de/
@@ -28,7 +28,7 @@
   // Skript eine neuere Fassung von GitHub, merkt sie sich und startet sie beim nächsten Laden statt der eingebauten.
   // Rückfall: stürzt die neue Fassung ab, wird sie übersprungen und die eingebaute läuft.
   // ===========================================================================
-  const SELF_VERSION = '1.31.0';   // muss mit @version oben übereinstimmen
+  const SELF_VERSION = '1.31.1';   // muss mit @version oben übereinstimmen
   const UPD = { code: 'lst-upd-code', ver: 'lst-upd-ver', fail: 'lst-upd-fail', bad: 'lst-upd-bad',
     url: 'https://raw.githubusercontent.com/Matze441984/lss-leitstelle/main/lss-leitstelle.user.js' };
   function lsGet(k) { try { return localStorage.getItem(k); } catch (_) { return null; } }
@@ -1967,7 +1967,7 @@
     });
     const res = { reqs: [], probs: {}, info: {}, flags: {}, unknownRows: [] };
     // Zeilen der Hilfeseite mit Zahl, die keine Fahrzeuge sind (Voraussetzungen, Patienten, Wasser …)
-    const NO_VEHICLE = /^(Benötigte|Voraussetzung|Min\.|Max\.|Mindest|Maximale|Anzahl an|Wahrscheinlichkeit|Betroffene|Fachzug |Fachgruppe |Dauer|Durchschnittliche|Credits|Wasser|Sonderlöschmittelbedarf)|Anforderungswahrscheinlichkeit$/i;
+    const NO_VEHICLE = /^(Benötigte|Voraussetzung|Min\.|Max\.|Mindest|Maximale|Anzahl an|Wahrscheinlichkeit|Betroffene|Fachzug |Fachgruppe |Dauer|Durchschnittliche|Credits|Wasser|Sonderlöschmittelbedarf|Erstversorger)|Anforderungswahrscheinlichkeit$/i;
     const num = v => { const n = parseInt(String(v).replace(/\./g, ''), 10); return isNaN(n) ? null : n; };
     rows.forEach(([label, value]) => {
       // Mindestpersonal: "Benötigte Minimum Feuerwehrleute: Zwischen 25 und 75" bzw. "Durchschnittliche min. Personalanzahl (THW): 18".
@@ -2032,12 +2032,12 @@
 
   // Lücken-Melder: Anforderungen, für die der Einsatzhelfer keine Regel hat, werden im ⚙️-Menü gesammelt
   const GAP_KEY = 'lst-gaps';
-  const isGapName = n => !!n && !/erweiterungen?$/i.test(n);
+  const isGapName = n => !!n && !/erweiterungen?$|^Erstversorger /i.test(n);   // Erstversorger-Zeile ist ein Prozentwert
   const gapKnown = n => REQ_RULES.some(r => r.re.test(n));
   function gapList() {
     const g = loadJson(GAP_KEY, {}) || {};
     // Nach einem Update bekannte Namen fallen von selbst heraus
-    return Object.entries(g).filter(([n]) => !gapKnown(n)).map(([name, x]) => ({ name, ...x })).sort((a, b) => b.last - a.last);
+    return Object.entries(g).filter(([n]) => isGapName(n) && !gapKnown(n)).map(([name, x]) => ({ name, ...x })).sort((a, b) => b.last - a.last);
   }
   function logGaps(names, mid, mission) {
     const list = [...new Set(names)].filter(n => isGapName(n) && !gapKnown(n));
