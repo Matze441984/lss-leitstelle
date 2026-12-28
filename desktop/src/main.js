@@ -46,6 +46,42 @@ app.setAppUserModelId('de.eihsing360.lssleitstelle');
 const account = () => settings.accounts.find(a => a.id === settings.account) || settings.accounts[0];
 const partition = () => 'persist:lss-' + account().id;
 const gameSession = () => session.fromPartition(partition());
+const apiBySession = new WeakMap();
+const apiNames = new Set(['vehicles', 'buildings', 'credits']);
+function readGameApi(ses, name, maxAge) {
+  if (!apiNames.has(name)) throw new Error('Unbekannter API-Endpunkt');
+  let entries = apiBySession.get(ses);
+  if (!entries) {
+    entries = new Map();
+    apiBySession.set(ses, entries);
+    // Ein Login oder Logout kann das Spielkonto innerhalb der Partition ändern.
+    ses.cookies.on('changed', (_event, cookie) => {
+      if (cookie.domain && /(^|\.)leitstellenspiel\.de$/i.test(cookie.domain) &&
+          /session|remember/i.test(cookie.name)) entries.clear();
+    });
+  }
+  const old = entries.get(name);
+  if (old?.pending) return old.pending;
+  if (old?.value && Date.now() - old.value.at < maxAge) return Promise.resolve(old.value);
+  const startedAt = Date.now();
+  const entry = {};
+  entry.pending = (async () => {
+    try {
+      const res = await ses.fetch(GAME + 'api/' + name, {
+        cache: 'no-store', credentials: 'include', signal: AbortSignal.timeout(20000),
+      });
+      if (!res.ok) throw new Error('API antwortet mit ' + res.status);
+      const data = await res.json();
+      if (name === 'credits' ? !data || (data.credits_user_current == null && data.credits_user_total == null) : !Array.isArray(data)) {
+        throw new Error('Unerwartete API-Antwort');
+      }
+      entry.value = { data, at: Date.now(), startedAt };
+      return entry.value;
+    } finally { entry.pending = null; }
+  })();
+  entries.set(name, entry);
+  return entry.pending;
+}
 const today = () => { const d = new Date(); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`; };
 const icon = name => nativeImage.createFromPath(path.join(IMG, name));
 
@@ -375,6 +411,11 @@ function pageSettings() {
   return { volume: settings.volume, muted: settings.muted, muteGame: settings.muteGame, quiet: settings.quiet };
 }
 
+ipcMain.handle('page:read-api', (event, name, maxAge) => {
+  if (!event.senderFrame || event.senderFrame !== event.sender.mainFrame ||
+      !gameUrl(new URL(event.senderFrame.url))) throw new Error('Ungültiger API-Aufrufer');
+  return readGameApi(event.sender.session, name, Math.max(0, Math.min(Number(maxAge) || 0, 120000)));
+});
 ipcMain.on('page:get-settings', e => { e.returnValue = pageSettings(); });
 
 ipcMain.on('page:notify', (e, d) => {
@@ -427,9 +468,7 @@ function dayStats(acc = account().id, date = today()) {
 async function pollCredits() {
   const accountId = account().id;
   try {
-    const res = await gameSession().fetch(GAME + 'api/credits', { cache: 'no-store', credentials: 'include' });
-    if (!res.ok) return;
-    const j = await res.json();
+    const { data: j } = await readGameApi(gameSession(), 'credits', 30000);
     const total = Number(j.credits_user_total ?? j.credits_user_current);
     if (!Number.isFinite(total)) return;
     const day = dayStats(accountId);
@@ -571,8 +610,7 @@ ipcMain.handle('ui:summary-refresh', async () => { await pollCredits(); return t
 
 ipcMain.handle('ui:buildings', async () => {
   try {
-    const res = await gameSession().fetch(GAME + 'api/buildings', { cache: 'no-store', credentials: 'include' });
-    const list = await res.json();
+    const { data: list } = await readGameApi(gameSession(), 'buildings', 30000);
     return list.map(b => ({ id: b.id, name: String(b.caption).trim(), type: b.building_type, personal: b.personal_count, soll: b.personal_count_target }))
       .sort((a, c) => a.name.localeCompare(c.name, 'de'));
   } catch (_) { return null; }
@@ -654,8 +692,7 @@ app.whenReady().then(async () => {
   setupUpdater();
   pollCredits();
   setInterval(pollCredits, 5 * 60 * 1000);
-  // Tageswechsel: Zähler neu
-  setInterval(() => dayStats(), 60 * 1000);
+
 });
 
 app.on('before-quit', () => { quitting = true; Object.values(wins).forEach(w => saveWinState(w.__key, w)); });

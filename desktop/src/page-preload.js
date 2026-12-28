@@ -35,6 +35,7 @@ const clean = v => (v === undefined || v === null ? null : String(v).slice(0, 30
 
 contextBridge.exposeInMainWorld('lssApp', {
   isApp: true,
+  readApi: (name, maxAge) => ipcRenderer.invoke('page:read-api', name, maxAge),
   // Lautstärke-Faktor 0..1 je Tonart (Gesamt × einzeln), 0 bei "Ton aus" oder Nachtruhe
   volume(kind) {
     if (cfg.muted) return 0;

@@ -75,7 +75,7 @@ test('Speicher voll, Wiederholung und zwei Statistikfenster', () => {
 test('Credits bleiben beim ursprünglichen Konto', async () => {
   let id='A';
   const ctx={store:{stats:{},saveStats(){}},account:()=>({id}),today:()=> 'heute',GAME:'',
-    gameSession:()=>({fetch:async()=>({ok:true,json:async()=>({credits_user_total:123})})})};
+    gameSession:()=>({}), readGameApi:async()=>({data:{credits_user_total:123}})};
   vm.runInNewContext(section(main,'function dayStats','async function pollCredits')+
     section(main,'async function pollCredits','\n}').concat('\n}'),ctx);
   const poll=ctx.pollCredits();
@@ -87,15 +87,67 @@ test('Credits bleiben beim ursprünglichen Konto', async () => {
 
 test('Parallele Fahrzeugabfragen warten auf dieselbe Antwort', async () => {
   let calls = 0, finish;
-  const ctx = {fetch: () => { calls++; return new Promise(resolve => {finish=resolve;}); }};
+  const ctx = {readGameApi: () => { calls++; return new Promise((_resolve, reject) => {finish=reject;}); }};
   vm.runInNewContext(section(script,'let vehiclesLoading','let buildingsLoadedAt'),ctx);
   const a = ctx.loadVehicles(), b = ctx.loadVehicles();
   assert.equal(a,b);
   assert.equal(calls,1);
-  finish({ok:false,status:503});
+  finish(new Error('503'));
   await a;
   const c = ctx.loadVehicles();
   assert.equal(calls,2);
-  finish({ok:false,status:503});
+  finish(new Error('503'));
   await c;
+});
+
+test('Browserfenster teilen API-Antworten nur innerhalb desselben Spielkontos', async () => {
+  const values = new Map(), pending = new Map();
+  let requests = 0, rejectNext = false;
+  const locks = {request(key, fn) {
+    const next = (pending.get(key) || Promise.resolve()).catch(() => {}).then(fn);
+    pending.set(key, next);
+    return next;
+  }};
+  const caches = {open: async()=>({
+    match: key => values.get(key)?.clone(),
+    put: (key, value) => values.set(key, value),
+  })};
+  function tab(user_id) {
+    const ctx = {APP:null, window:{user_id,caches}, navigator:{locks}, caches, Response, AbortSignal,
+      fetch: async () => {
+        requests++;
+        if (rejectNext) { rejectNext = false; return {ok:false,status:503}; }
+        return {ok:true,json:async()=>[{id:requests}]};
+      }};
+    vm.runInNewContext(section(script,'const apiPending','let vehiclesLoading'),ctx);
+    return ctx;
+  }
+  const dispo = tab(42), karte = tab(42), other = tab(43);
+  const a = dispo.readGameApi('vehicles',5000);
+  const b = karte.readGameApi('vehicles',5000);
+  assert.deepEqual((await a).data, (await b).data);
+  assert.equal(requests,1);
+  await other.readGameApi('vehicles',5000);
+  assert.equal(requests,2);
+  rejectNext = true;
+  await assert.rejects(dispo.readGameApi('buildings',5000),/503/);
+  await karte.readGameApi('buildings',5000);
+  assert.equal(requests,4);
+});
+
+test('Windows teilt API-Antworten pro Sitzung und leert den Cache beim Kontowechsel im Spiel', async () => {
+  const ctx = {AbortSignal,GAME:'https://www.leitstellenspiel.de/'};
+  vm.runInNewContext(section(main,'const apiBySession','const today'),ctx);
+  let requests = 0, cookieChanged;
+  const fetch = async () => ({ok:true,json:async()=>({credits_user_total:++requests})});
+  const first = {fetch,cookies:{on:(_,fn)=>{cookieChanged=fn;}}};
+  const second = {fetch,cookies:{on(){}}};
+  const a = ctx.readGameApi(first,'credits',30000);
+  assert.equal(ctx.readGameApi(first,'credits',30000),a);
+  assert.equal((await a).data.credits_user_total,1);
+  assert.equal((await ctx.readGameApi(first,'credits',30000)).data.credits_user_total,1);
+  assert.equal((await ctx.readGameApi(second,'credits',30000)).data.credits_user_total,2);
+  cookieChanged(null,{domain:'.leitstellenspiel.de',name:'_session'});
+  assert.equal((await ctx.readGameApi(first,'credits',30000)).data.credits_user_total,3);
+  assert.throws(()=>ctx.readGameApi(first,'missions',0),/Unbekannter/);
 });

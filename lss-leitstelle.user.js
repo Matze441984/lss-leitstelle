@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         LSS Leitstellenansicht
 // @namespace    https://eihsing360.de/lss
-// @version      1.31.3
+// @version      1.32.0
 // @description  Leitstellenspiel.de als Leitstelle: zwei Fenster (#dispo + #karte), ein Bildschirm (#einzel) oder Handy (#handy), Gebäude-/Lehrgangsübersicht (#gebaeude). Einsatzhelfer mit Engpass-Warnung, KH-Betten, Fahrzeug-Benennung, Töne, zwei Designs.
 // @author       Matze
 // @match        https://www.leitstellenspiel.de/
@@ -28,7 +28,7 @@
   // Skript eine neuere Fassung von GitHub, merkt sie sich und startet sie beim nächsten Laden statt der eingebauten.
   // Rückfall: stürzt die neue Fassung ab, wird sie übersprungen und die eingebaute läuft.
   // ===========================================================================
-  const SELF_VERSION = '1.31.3';   // muss mit @version oben übereinstimmen
+  const SELF_VERSION = '1.32.0';   // muss mit @version oben übereinstimmen
   const UPD = { code: 'lst-upd-code', ver: 'lst-upd-ver', fail: 'lst-upd-fail', bad: 'lst-upd-bad',
     url: 'https://raw.githubusercontent.com/Matze441984/lss-leitstelle/main/lss-leitstelle.user.js' };
   function lsGet(k) { try { return localStorage.getItem(k); } catch (_) { return null; } }
@@ -1059,6 +1059,9 @@
     if (APP && setBtn) { setBtn.textContent = '🔧'; setBtn.title = 'Skript-Einstellungen: Höchstentfernung, Lücken-Melder, Version'; }
     if (state.mode === 'handy') { ensureViewport(); setHtab(state.htab, true); }
     else { HTABS.forEach(t => b.classList.remove('lst-htab-' + t.id)); b.classList.remove('lst-has-s5'); b.style.removeProperty('--lst-sb'); }
+    fixCookieBar();
+    hideOkEverywhere();
+    applyGameMute();
     applyTheme();
     updateSoundBtn();
     updateGmuteBtn();
@@ -1134,7 +1137,7 @@
     }).join('') + '</div>';
     if (sprechBar.__lstHtml !== html) { sprechBar.innerHTML = html; sprechBar.__lstHtml = html; }
   }
-  setInterval(updateSprechBar, 15000);   // Wartezeiten nachziehen
+
   sprechBar.addEventListener('click', e => {
     const row = e.target.closest('.lst-sb-row');
     if (row && typeof window.lightboxOpen === 'function') {
@@ -1169,7 +1172,7 @@
       bar.style.setProperty('overflow-y', 'auto', 'important');
     });
   }
-  setInterval(fixCookieBar, 2000);
+
 
   function updateTabBadges(missions, s5) {
     if (state.mode !== 'handy') return;
@@ -1459,7 +1462,16 @@
     hideOkAlerts(document);
     document.querySelectorAll('#lightbox_box iframe').forEach(f => { try { hideOkAlerts(f.contentDocument); } catch (_) { /* egal */ } });
   }
-  setInterval(hideOkEverywhere, 700);
+  function observeSuccessAlerts(doc) {
+    const observer = new MutationObserver(records => {
+      if (!hideOkOn()) return;
+      if (records.some(({ target, addedNodes }) =>
+        (target.nodeType === 1 ? target : target.parentElement)?.closest('.alert-success') ||
+        [...addedNodes].some(node => node.nodeType === 1 &&
+          (node.matches('.alert-success') || node.querySelector('.alert-success'))))) hideOkAlerts(doc);
+    });
+    observer.observe(doc.body, { childList: true, subtree: true, characterData: true, attributes: true, attributeFilter: ['class'] });
+  }
 
   const settingsEl = document.createElement('div');
   settingsEl.id = 'lst-settings';
@@ -1618,7 +1630,10 @@
       }
     } catch (_) { /* egal */ }
   }
-  setInterval(applyGameMute, 1500);
+  document.addEventListener('play', event => {
+    const media = event.target;
+    if (media.matches?.('audio, video')) media.muted = gameMuted();
+  }, true);
 
   function getAudio() {
     if (!audioCtx) {
@@ -1829,6 +1844,10 @@
     try { doc = ifr.contentDocument; } catch (_) { return; }
     if (!doc || !doc.head || !doc.body) return;
     hideOkAlerts(doc);
+    if (!doc.__lstSuccessObserver) {
+      doc.__lstSuccessObserver = true;
+      observeSuccessAlerts(doc);
+    }
     const dark = !!state.mode && state.theme === 'leitstelle';
     // Dunkles Design
     let s = doc.getElementById('lst-iframe-style');
@@ -2366,13 +2385,14 @@
     } finally { queueRunning.delete(vid); }
   }
   function checkQueue() {
+    if (!state.vehiclesAt || !PRIMARY_MODES.includes(state.mode)) return;
     Object.keys(queue).forEach(vid => {
       const v = state.vehicles.get(Number(vid));
       if (!v) { delete queue[vid]; saveQueue(); return; }
       if (v.fms === 1 || v.fms === 2) runQueued(vid);
     });
   }
-  setInterval(checkQueue, 20000);
+
 
   // Weiteralarmieren: Fahrzeuge, die gerade zu einem anderen Einsatz fahren (Spiel-Tab "Weiteralarmieren")
   const occCache = new Map(); // missionId -> { at, list, loading }
@@ -2941,25 +2961,72 @@
   // ===========================================================================
   // Fahrzeuge & Gebäude
   // ===========================================================================
+  // Gleichzeitige GETs im Fenster und im selben Spielkonto zusammenführen.
+  const apiPending = new Map();
+  function readGameApi(name, maxAge) {
+    if (!apiPending.has(name)) {
+      apiPending.set(name, sharedGameApi(name, maxAge).finally(() => apiPending.delete(name)));
+    }
+    return apiPending.get(name);
+  }
+
+  async function sharedGameApi(name, maxAge) {
+    if (APP && typeof APP.readApi === 'function') return APP.readApi(name, maxAge);
+    const url = '/api/' + name;
+    async function download() {
+      const startedAt = Date.now();
+      const response = await fetch(url, {
+        credentials: 'same-origin', cache: 'no-store', signal: AbortSignal.timeout?.(20000),
+      });
+      if (!response.ok) throw new Error(url + ' antwortet mit ' + response.status);
+      const data = await response.json();
+      if (name === 'credits' ? !data || (data.credits_user_current == null && data.credits_user_total == null) : !Array.isArray(data)) {
+        throw new Error('Unerwartete Antwort von ' + url);
+      }
+      return { data, at: Date.now(), startedAt };
+    }
+    const user = String(window.user_id || '');
+    if (!/^[1-9]\d*$/.test(user) || !navigator.locks || !window.caches) return download();
+    const cacheKey = '/lst-api-cache/' + user + '/' + name;
+    return navigator.locks.request(cacheKey, async () => {
+      let cache;
+      try {
+        cache = await caches.open('lst-api-v1');
+        const hit = await cache.match(cacheKey);
+        if (hit) {
+          const value = await hit.json();
+          if (Date.now() - value.at < maxAge) return value;
+        }
+      } catch (_) { /* Speicher kann im WebView deaktiviert sein */ }
+      const value = await download();
+      if (cache) {
+        try { await cache.put(cacheKey, new Response(JSON.stringify(value))); } catch (_) { /* Speicher voll */ }
+      }
+      return value;
+    });
+  }
+
   let vehiclesLoading = null;
-  function loadVehicles() {
+  function loadVehicles(maxAge = 1500) {
     if (!vehiclesLoading) {
-      vehiclesLoading = refreshVehicles().finally(() => { vehiclesLoading = null; });
+      vehiclesLoading = refreshVehicles(maxAge).finally(() => { vehiclesLoading = null; });
     }
     return vehiclesLoading;
   }
 
-  async function refreshVehicles() {
+  async function refreshVehicles(maxAge) {
     try {
-      const res = await fetch('/api/vehicles', { credentials: 'same-origin', cache: 'no-store' });
-      if (!res.ok) { console.warn('[LSS-Leitstelle] /api/vehicles antwortet mit', res.status); return; }
-      const list = await res.json();
-      if (!Array.isArray(list)) { console.warn('[LSS-Leitstelle] /api/vehicles: unerwartete Antwort'); return; }
+      const { data: list, at, startedAt } = await readGameApi('vehicles', maxAge);
+      if (at <= state.vehiclesAt) return;
       const prev = new Map(state.vehicles);
       const nowMs = Date.now();
       state.vehicles.clear();
       list.forEach(v => {
         const p = prev.get(v.id), st = sinceStore[v.id];
+        if (p && p.radioAt >= startedAt) {
+          state.vehicles.set(v.id, p);
+          return;
+        }
         const since = p && p.fms === v.fms_real && p.since ? p.since : (st && st[0] === v.fms_real ? st[1] : nowMs);
         sinceStore[v.id] = [v.fms_real, since];
         state.vehicles.set(v.id, {
@@ -2972,9 +3039,13 @@
       safeSet(SINCE_KEY, JSON.stringify(sinceStore));
       updateStuckBtn();
       if (covIdx) drawCoverage();
-      state.vehiclesAt = Date.now();
+      state.vehiclesAt = at;
+      const previousSprech = new Map(state.sprech);
       state.sprech.clear();
-      list.forEach(v => { if (v.fms_real === 5 && v.target_type === 'mission' && v.target_id) state.sprech.set(v.id, String(v.target_id)); });
+      state.vehicles.forEach((v, id) => {
+        const mid = v.radioAt >= startedAt ? previousSprech.get(id) : v.mission;
+        if (v.fms === 5 && mid) state.sprech.set(id, mid);
+      });
       scheduleSweep();
       renderAll();
       updateNamesBtn();
@@ -2985,12 +3056,12 @@
 
   let buildingsLoadedAt = 0;
   async function loadBuildings(force) {
-    if (!force && Date.now() - buildingsLoadedAt < CFG.buildingRefreshMs && state.buildings.length) return;
+    if (!force && Date.now() - buildingsLoadedAt < CFG.buildingRefreshMs) return;
     try {
-      const res = await fetch('/api/buildings', { credentials: 'same-origin', cache: 'no-store' });
-      if (!res.ok) return;
-      state.buildings = await res.json();
-      buildingsLoadedAt = Date.now();
+      const { data, at } = await readGameApi('buildings', force ? 3000 : CFG.buildingRefreshMs);
+      if (at <= buildingsLoadedAt) return;
+      state.buildings = data;
+      buildingsLoadedAt = at;
       scanReminders();
       renderCounts();
       renderStations();
@@ -3838,7 +3909,7 @@
   }
   function extOpenCount() { return bld.meta && state.vehicles.size ? extPlan().filter(x => !x.end).length : 0; }
   async function loadCredits() {
-    try { bld.credits = Number((await fetch('/api/credits', { credentials: 'same-origin', cache: 'no-store' }).then(r => r.json())).credits_user_current); } catch (_) { return; }
+    try { bld.credits = Number(((await readGameApi('credits', 30000)).data).credits_user_current); } catch (_) { return; }
     if (bld.tab === 'ausbau') renderBuildingsView();
   }
   function renderExtTab() {
@@ -4177,7 +4248,7 @@
     col.querySelector('.lst-sw-head').textContent = `📻 Sprechwünsche (${rows.length})`;
     col.querySelector('.lst-sw-list').innerHTML = html.slice(html.indexOf('|') + 1);
   }
-  setInterval(() => { if (swColActive() && document.visibilityState === 'visible') loadVehicles(); else renderSwCol(); }, CFG.swColRefreshMs);
+
 
   function renderAll() { renderCounts(); renderStations(); renderSwCol(); if (bldVisible() && bld.tab === 'gebaeude') scheduleBldRender(); }
   const scheduleRender = throttleRaf(renderAll);
@@ -4576,15 +4647,16 @@
 
   const missionsBody = document.getElementById('missions-panel-body');
   if (missionsBody) {
-    const onListChange = throttleRaf(() => { sweepMissionList(); renderCounts(); });
+    const onListChange = throttleRaf(() => { sweepMissionList(); trackMissions(); renderCounts(); });
     new MutationObserver(onListChange).observe(missionsBody, { childList: true, subtree: true, characterData: true });
     // Einsatz beendet (oder doch wieder offen): Zähler sofort nachziehen
     const gone = c => /(^|\s)mission_deleted(\s|$)/.test(c || '');
     new MutationObserver(muts => {
-      if (muts.some(m => gone(m.oldValue) !== gone(m.target.getAttribute('class')))) onListChange();
+      if (muts.some(m => gone(m.oldValue) !== gone(m.target.getAttribute('class')) ||
+        [m.oldValue, m.target.className].some(c => typeof c === 'string' && /mission_panel_|alert-(danger|warning)/.test(c)))) onListChange();
     }).observe(missionsBody, { attributes: true, attributeFilter: ['class'], attributeOldValue: true, subtree: true });
   }
-  setInterval(sweepMissionList, 3000); // "fehlt"-Markierung regelmäßig nachziehen
+
 
   // ===========================================================================
   // v1.9 – Wartezeit, Erinnerungen, Zuweisungs-Assistent, Statistik, Abdeckung
@@ -4631,7 +4703,7 @@
   async function sampleCredits() {
     if (!PRIMARY_MODES.includes(state.mode)) return;
     try {
-      const c = await fetch('/api/credits', { credentials: 'same-origin' }).then(r => r.json());
+      const c = (await readGameApi('credits', 30000)).data;
       if (c && c.credits_user_total !== undefined) {
         const sample = [Date.now(), Number(c.credits_user_total)];
         stats.credits.push(sample);
@@ -4687,7 +4759,7 @@
       ownMissions.delete(id);
     });
   }
-  setInterval(trackMissions, 5000);
+
 
   // ---------- Wartezeit: Fahrzeuge, die ungewöhnlich lange in S3/S4 hängen ----------
   const SINCE_KEY = 'lst-since';
@@ -4731,7 +4803,7 @@
     btn.style.display = n ? '' : 'none';
     btn.textContent = isCompact() ? `⏱ ${n}` : `⏱ ${n} hängen`;
   }
-  setInterval(updateStuckBtn, 30000);
+
 
   function openStuckBox(msg) {
     loadMissionEnds();
@@ -5309,23 +5381,66 @@
     clockEl.textContent = d.toLocaleTimeString('de-DE');
     dateEl.textContent = dateFmt.format(d);
   }
-  setInterval(tick, 1000);
+  let clockTimer;
+  function updateClock() {
+    clearInterval(clockTimer);
+    if (!state.mode || document.visibilityState !== 'visible') return;
+    tick();
+    clockTimer = setInterval(tick, 1000);
+  }
+
+  let lastMaintenance = 0;
+  let lastVehicleCheck = 0;
+  let lastQueueCheck = 0;
+  let lastBuildingCheck = 0;
+  function maintainView() {
+    const now = Date.now();
+    const visible = document.visibilityState === 'visible';
+    const activeRadio = visible && swColActive();
+    const vehicleAge = activeRadio ? CFG.swColRefreshMs : CFG.vehicleRefreshMs;
+    if ((visible || PRIMARY_MODES.includes(state.mode)) &&
+        now - Math.max(state.vehiclesAt, lastVehicleCheck) >= vehicleAge - 1000) {
+      lastVehicleCheck = now;
+      loadVehicles(vehicleAge - 2000);
+    }
+    if (visible && now - lastMaintenance >= 14000) {
+      lastMaintenance = now;
+      if (state.mode === 'handy') updateSprechBar();
+      if (activeRadio) renderSwCol();
+      updateStuckBtn();
+      // Zeitabhängige Einsatzmarkierungen ohne Netzwerkabfrage nachziehen.
+      sweepMissionList();
+    }
+    if (visible && now - Math.max(buildingsLoadedAt, lastBuildingCheck) >= CFG.buildingRefreshMs) {
+      lastBuildingCheck = now;
+      loadBuildings(false);
+    }
+    if (now - lastQueueCheck >= 19000) {
+      lastQueueCheck = now;
+      checkQueue();
+    }
+  }
 
   // ===========================================================================
   // Start
   // ===========================================================================
-  tick();
+  observeSuccessAlerts(document);
+  new MutationObserver(fixCookieBar).observe(document.body, { childList: true });
   // Auf dem Handy ohne gewählte Ansicht direkt die Handy-Ansicht öffnen
   if (!modeFromHash() && isPhone() && safeGet('lst-nohandy') !== '1') history.replaceState(null, '', location.pathname + location.search + '#handy');
   applyMode();
+  updateClock();
+  window.addEventListener('hashchange', updateClock);
   updateEmpty();
   sweepMissionList();
   // Erst nach dem ersten Laden der Liste neue Einsätze melden
-  setTimeout(() => { sweepMissionList(); listReady = true; }, 5000);
-  loadVehicles();
-  loadBuildings(true);
-  setInterval(() => {
-    if (Date.now() - state.vehiclesAt > 15000) loadVehicles();
-  }, CFG.vehicleRefreshMs);
-  setInterval(() => loadBuildings(false), CFG.buildingRefreshMs);
+  setTimeout(() => { sweepMissionList(); listReady = true; trackMissions(); }, 5000);
+  lastVehicleCheck = lastBuildingCheck = Date.now();
+  loadVehicles(15000);
+  loadBuildings(false);
+  setInterval(maintainView, 10000);
+  document.addEventListener('visibilitychange', () => {
+    updateClock();
+    if (document.visibilityState === 'visible') maintainView();
+  });
 })();
