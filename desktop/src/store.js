@@ -36,16 +36,37 @@ function readJson(name, fallback) {
   try { return JSON.parse(fs.readFileSync(file(name), 'utf8')); } catch (_) { return fallback; }
 }
 
-let writeTimers = {};
+const pending = new Map();
+function flush(name) {
+  const item = pending.get(name);
+  if (!item) return true;
+  clearTimeout(item.timer);
+  try {
+    const tmp = file(name) + '.tmp';
+    fs.writeFileSync(tmp, JSON.stringify(item.data, null, 2));
+    fs.renameSync(tmp, file(name));
+    pending.delete(name);
+    item.resolve(true);
+    return true;
+  } catch (e) {
+    console.error('Speichern fehlgeschlagen', name, e);
+    item.failed = true;
+    item.resolve(false);
+    return false;
+  }
+}
+
 function writeJson(name, data) {
-  clearTimeout(writeTimers[name]);
-  writeTimers[name] = setTimeout(() => {
-    try {
-      const tmp = file(name) + '.tmp';
-      fs.writeFileSync(tmp, JSON.stringify(data, null, 2));
-      fs.renameSync(tmp, file(name));
-    } catch (e) { console.error('Speichern fehlgeschlagen', name, e); }
-  }, 300);
+  let item = pending.get(name);
+  if (!item || item.failed) {
+    item = {};
+    item.result = new Promise(resolve => { item.resolve = resolve; });
+    pending.set(name, item);
+  }
+  clearTimeout(item.timer);
+  item.data = data;
+  item.timer = setTimeout(() => flush(name), 300);
+  return item.result;
 }
 
 function deepMerge(base, extra) {
@@ -68,7 +89,8 @@ module.exports = {
   notes,
   saveSettings() { writeJson('settings.json', settings); },
   saveStats() { writeJson('stats.json', stats); },
-  saveNotes() { writeJson('notes.json', notes); },
+  flushAll() { for (const name of pending.keys()) flush(name); },
+  saveNotes() { return writeJson('notes.json', notes); },
   patchSettings(patch) {
     const merged = deepMerge(settings, patch);
     Object.keys(merged).forEach(k => { settings[k] = merged[k]; });

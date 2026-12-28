@@ -1,6 +1,6 @@
 const $ = s => document.querySelector(s);
 const esc = s => String(s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
-let list = [], notes = {}, cur = null, timer = null;
+let list = [], notes = {}, cur = null, accountId = null, revision = 0;
 
 function renderList() {
   const q = $('#q').value.trim().toLowerCase(), only = $('#onlyNotes').checked;
@@ -21,19 +21,20 @@ function select(id) {
 $('#items').addEventListener('click', e => { const it = e.target.closest('.item'); if (it) select(it.dataset.id); });
 $('#q').addEventListener('input', renderList);
 $('#onlyNotes').addEventListener('change', renderList);
-$('#text').addEventListener('input', () => {
+$('#text').addEventListener('input', async () => {
   if (!cur) return;
-  const id = cur.id, val = $('#text').value;
-  clearTimeout(timer);
-  timer = setTimeout(async () => {
-    await window.app.notesSet(id, val);
-    if (val.trim()) notes[id] = val; else delete notes[id];
-    $('#saved').textContent = 'Gespeichert ' + new Date().toLocaleTimeString('de-DE');
-    renderList();
-  }, 500);
+  const id = cur.id, val = $('#text').value, change = ++revision;
+  if (val.trim()) notes[id] = val; else delete notes[id];
+  $('#saved').textContent = 'Speichert …';
+  const ok = await window.app.notesSet(accountId, id, val).catch(() => false);
+  if (change !== revision) return;
+  if (!ok) $('#saved').textContent = 'Speichern fehlgeschlagen';
+  else if (cur && cur.id === id) $('#saved').textContent = 'Gespeichert ' + new Date().toLocaleTimeString('de-DE');
+  renderList();
 });
 (async () => {
   const info = await window.app.get();
+  accountId = info.account.id;
   $('#sub').textContent = 'Account: ' + info.account.name;
   notes = await window.app.notesGet();
   list = await window.app.buildings();

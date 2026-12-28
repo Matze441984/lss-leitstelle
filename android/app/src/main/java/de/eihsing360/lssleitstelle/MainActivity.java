@@ -104,8 +104,8 @@ public class MainActivity extends Activity {
             @Override
             public boolean shouldOverrideUrlLoading(WebView view, WebResourceRequest request) {
                 Uri u = request.getUrl();
-                String host = u.getHost() == null ? "" : u.getHost();
-                if (host.endsWith("leitstellenspiel.de")) return false;
+                if (isGameUrl(u)) return false;
+                if (!request.isForMainFrame() || !("https".equals(u.getScheme()) || "http".equals(u.getScheme()))) return true;
                 // Fremde Links (Forum, Wiki, Facebook …) im normalen Browser öffnen
                 try { startActivity(new Intent(Intent.ACTION_VIEW, u)); } catch (Exception ignored) { }
                 return true;
@@ -120,7 +120,7 @@ public class MainActivity extends Activity {
         });
 
         script = readCache();
-        if (script == null) script = readAsset();
+        if (!validScript(script)) script = readAsset();
 
         if (savedInstanceState != null) {
             web.restoreState(savedInstanceState);
@@ -134,13 +134,23 @@ public class MainActivity extends Activity {
         }
     }
 
-    /** Skript nur in die Hauptseite einsetzen – Einsatzfenster (iframes) bedient das Skript selbst. */
+    private static boolean isGameUrl(Uri u) {
+        String host = u.getHost();
+        return "https".equalsIgnoreCase(u.getScheme()) && host != null
+                && (host.equals("leitstellenspiel.de") || host.endsWith(".leitstellenspiel.de"));
+    }
+
+    private static boolean validScript(String text) {
+        return text != null && text.startsWith("// ==UserScript==") && text.contains("// ==/UserScript==")
+                && text.contains("@version") && text.trim().endsWith("})();");
+    }
+
+    /** Nur in die Hauptseite einsetzen. Das Skript bedient die Einsatzfenster selbst. */
     private void inject(String url) {
         if (url == null || script == null) return;
         Uri u = Uri.parse(url);
-        String host = u.getHost() == null ? "" : u.getHost();
         String path = u.getPath() == null ? "/" : u.getPath();
-        if (!host.endsWith("leitstellenspiel.de") || !(path.isEmpty() || path.equals("/"))) return;
+        if (!isGameUrl(u) || !(path.isEmpty() || path.equals("/"))) return;
         String wrapped = "(function(){if(window.__lstApp)return;window.__lstApp=1;\n" + script + "\n})();";
         web.evaluateJavascript(wrapped, null);
     }
@@ -148,7 +158,7 @@ public class MainActivity extends Activity {
     private void refreshScriptInBackground(Runnable then) {
         io.execute(() -> {
             String fresh = download(SCRIPT_URL);
-            if (fresh != null && fresh.contains("==UserScript==")) {
+            if (validScript(fresh)) {
                 script = fresh;
                 writeCache(fresh);
             }
@@ -174,14 +184,20 @@ public class MainActivity extends Activity {
 
     private String readCache() {
         File f = new File(getFilesDir(), CACHE_FILE);
-        if (!f.exists()) return null;
-        try (InputStream in = new java.io.FileInputStream(f)) { return readAll(in); } catch (Exception e) { return null; }
+        try (InputStream in = new android.util.AtomicFile(f).openRead()) { return readAll(in); } catch (Exception e) { return null; }
     }
 
     private void writeCache(String text) {
-        try (FileOutputStream out = new FileOutputStream(new File(getFilesDir(), CACHE_FILE))) {
+        android.util.AtomicFile cache = new android.util.AtomicFile(new File(getFilesDir(), CACHE_FILE));
+        FileOutputStream out = null;
+        try {
+            out = cache.startWrite();
             out.write(text.getBytes(StandardCharsets.UTF_8));
-        } catch (Exception ignored) { }
+            cache.finishWrite(out);
+        } catch (java.io.IOException e) {
+            cache.failWrite(out);
+            android.util.Log.w("LSS", "Skript konnte nicht gespeichert werden", e);
+        }
     }
 
     private String readAsset() {

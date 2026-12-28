@@ -61,20 +61,41 @@ function quietActive() {
 // ---------------------------------------------------------------------------
 // Userscript: bei jedem Start frisch von GitHub, sonst Cache, sonst eingebaute Kopie
 // ---------------------------------------------------------------------------
+function gameUrl(u) {
+  return u.protocol === 'https:' && (u.hostname === 'leitstellenspiel.de' || u.hostname.endsWith('.leitstellenspiel.de'));
+}
+
+function validScript(text) {
+  if (!text.trimStart().startsWith('// ==UserScript==') || !text.includes('// ==/UserScript==') ||
+      !text.includes('@version') || !text.trimEnd().endsWith('})();')) return false;
+  try { new (require('node:vm').Script)(text); return true; } catch (_) { return false; }
+}
+
 async function loadScript() {
+  let t;
   const cache = store.file('lss-leitstelle.user.js');
   try {
     const ctrl = new AbortController();
-    const t = setTimeout(() => ctrl.abort(), 5000);
+    t = setTimeout(() => ctrl.abort(), 5000);
     const res = await net.fetch(SCRIPT_URL + '?t=' + Date.now(), { signal: ctrl.signal, cache: 'no-store' });
-    clearTimeout(t);
     if (res.ok) {
       const txt = await res.text();
-      if (txt.includes('==UserScript==')) { fs.writeFileSync(cache, txt); script = txt; return; }
+      if (validScript(txt)) {
+        script = txt;
+        fs.writeFileSync(cache + '.tmp', txt);
+        fs.renameSync(cache + '.tmp', cache);
+        return;
+      }
     }
-  } catch (_) { /* offline – Cache nehmen */ }
-  try { script = fs.readFileSync(cache, 'utf8'); return; } catch (_) { /* weiter */ }
-  try { script = fs.readFileSync(path.join(__dirname, '..', 'assets', 'lss-leitstelle.user.js'), 'utf8'); } catch (_) { script = null; }
+  } catch (err) { console.warn('Skript-Update fehlgeschlagen', err.message); }
+  finally { clearTimeout(t); }
+  if (script) return;
+  for (const file of [cache, path.join(__dirname, '..', 'assets', 'lss-leitstelle.user.js')]) {
+    try {
+      const txt = fs.readFileSync(file, 'utf8');
+      if (validScript(txt)) { script = txt; return; }
+    } catch (_) { /* nächste Quelle */ }
+  }
 }
 
 function scriptVersion() {
@@ -86,7 +107,7 @@ function inject(win) {
   const wc = win.webContents;
   let u;
   try { u = new URL(wc.getURL()); } catch (_) { return; }
-  if (!u.hostname.endsWith('leitstellenspiel.de') || (u.pathname !== '/' && u.pathname !== '')) return;
+  if (!gameUrl(u) || (u.pathname !== '/' && u.pathname !== '')) return;
   // Nach dem Login leitet das Spiel auf "/" ohne #dispo/#karte um – Fensteransicht wieder setzen, bevor das Skript startet
   const hash = win.__hash ? `if(!location.hash||location.hash==='#'){history.replaceState(null,'',location.pathname+location.search+'#${win.__hash}');}` : '';
   if (script) wc.executeJavaScript(`(function(){if(window.__lstApp)return;window.__lstApp=1;${hash}\n${script}\n})();`).catch(() => {});
@@ -188,20 +209,19 @@ function createGameWindow(key, hash = key) {
   // Fremde Links im Standardbrowser, Spiel-Popups in eigenem Fenster mit gleicher Anmeldung
   wc.setWindowOpenHandler(({ url }) => {
     try {
-      if (new URL(url).hostname.endsWith('leitstellenspiel.de')) {
+      if (gameUrl(new URL(url))) {
         return { action: 'allow', overrideBrowserWindowOptions: { autoHideMenuBar: true, icon: path.join(IMG, 'icon.png'), backgroundColor: '#0b1117' } };
       }
     } catch (_) { /* egal */ }
-    shell.openExternal(url);
+    if (/^https?:/i.test(url)) shell.openExternal(url);
     return { action: 'deny' };
   });
   wc.on('will-navigate', (e, url) => {
     try {
-      const h = new URL(url).hostname;
-      if (url.startsWith('file:') || h.endsWith('leitstellenspiel.de')) return;
-    } catch (_) { return; }
+      if (gameUrl(new URL(url))) return;
+    } catch (_) { /* ungültige Navigation abbrechen */ }
     e.preventDefault();
-    shell.openExternal(url);
+    if (/^https?:/i.test(url)) shell.openExternal(url);
   });
 
   // Tasten nur im App-Fenster (nicht systemweit)
@@ -231,7 +251,7 @@ function createGameWindow(key, hash = key) {
     if (key === 'gebaeude' && !quitting) { settings.buildingsView = false; store.saveSettings(); buildTray(); return; }
     if (!quitting && settings.closeToTray) { e.preventDefault(); win.hide(); }
   });
-  win.on('closed', () => { if (wins[key] === win) delete wins[key]; if (!quitting && !Object.keys(wins).length && !settings.closeToTray) app.quit(); });
+  win.on('closed', () => { if (wins[key] !== win) return; delete wins[key]; if (!quitting && !Object.keys(wins).length && !settings.closeToTray) app.quit(); });
   win.on('focus', () => { if (settings.notify.flash) win.flashFrame(false); });
 
   win.loadURL(GAME + '#' + hash);
@@ -325,6 +345,9 @@ async function reloadScriptAndWindows() {
 function switchAccount(id) {
   if (!settings.accounts.some(a => a.id === id) || id === settings.account) return;
   Object.values(wins).forEach(w => saveWinState(w.__key, w));
+  for (const key of ['notes', 'summary']) {
+    if (uiWins[key] && !uiWins[key].isDestroyed()) uiWins[key].close();
+  }
   settings.account = id;
   store.saveSettings();
   Object.keys(wins).forEach(k => { const w = wins[k]; delete wins[k]; w.destroy(); });
@@ -402,13 +425,14 @@ function dayStats(acc = account().id, date = today()) {
 
 // Credits alle 5 Minuten merken – daraus wird "heute verdient"
 async function pollCredits() {
+  const accountId = account().id;
   try {
     const res = await gameSession().fetch(GAME + 'api/credits', { cache: 'no-store', credentials: 'include' });
     if (!res.ok) return;
     const j = await res.json();
     const total = Number(j.credits_user_total ?? j.credits_user_current);
     if (!Number.isFinite(total)) return;
-    const day = dayStats();
+    const day = dayStats(accountId);
     if (day.creditsStart === undefined) day.creditsStart = total;
     day.creditsLast = total;
     day.creditsCurrent = Number(j.credits_user_current);
@@ -554,11 +578,11 @@ ipcMain.handle('ui:buildings', async () => {
   } catch (_) { return null; }
 });
 ipcMain.handle('ui:notes-get', () => store.notes[account().id] || {});
-ipcMain.handle('ui:notes-set', (e, bid, text) => {
+ipcMain.handle('ui:notes-set', (e, accountId, bid, text) => {
+  if (accountId !== account().id) return false;
   const acc = store.notes[account().id] = store.notes[account().id] || {};
   if (String(text || '').trim()) acc[bid] = String(text); else delete acc[bid];
-  store.saveNotes();
-  return true;
+  return store.saveNotes();
 });
 ipcMain.handle('ui:install-update', () => { if (updateReady) { quitting = true; require('electron-updater').autoUpdater.quitAndInstall(); } });
 
@@ -635,5 +659,10 @@ app.whenReady().then(async () => {
 });
 
 app.on('before-quit', () => { quitting = true; Object.values(wins).forEach(w => saveWinState(w.__key, w)); });
-app.on('will-quit', () => globalShortcut.unregisterAll());
-app.on('window-all-closed', () => { if (Object.keys(wins).length && !quitting) return; if (!settings.closeToTray || quitting) app.quit(); });
+app.on('will-quit', () => { store.flushAll(); globalShortcut.unregisterAll(); });
+app.on('window-all-closed', () => {
+  // Beim Layout- oder Kontowechsel entstehen die Ersatzfenster im selben Durchlauf.
+  setImmediate(() => {
+    if (!quitting && !settings.closeToTray && !BrowserWindow.getAllWindows().length) app.quit();
+  });
+});

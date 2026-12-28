@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         LSS Leitstellenansicht
 // @namespace    https://eihsing360.de/lss
-// @version      1.31.2
+// @version      1.31.3
 // @description  Leitstellenspiel.de als Leitstelle: zwei Fenster (#dispo + #karte), ein Bildschirm (#einzel) oder Handy (#handy), Gebäude-/Lehrgangsübersicht (#gebaeude). Einsatzhelfer mit Engpass-Warnung, KH-Betten, Fahrzeug-Benennung, Töne, zwei Designs.
 // @author       Matze
 // @match        https://www.leitstellenspiel.de/
@@ -28,7 +28,7 @@
   // Skript eine neuere Fassung von GitHub, merkt sie sich und startet sie beim nächsten Laden statt der eingebauten.
   // Rückfall: stürzt die neue Fassung ab, wird sie übersprungen und die eingebaute läuft.
   // ===========================================================================
-  const SELF_VERSION = '1.31.2';   // muss mit @version oben übereinstimmen
+  const SELF_VERSION = '1.31.3';   // muss mit @version oben übereinstimmen
   const UPD = { code: 'lst-upd-code', ver: 'lst-upd-ver', fail: 'lst-upd-fail', bad: 'lst-upd-bad',
     url: 'https://raw.githubusercontent.com/Matze441984/lss-leitstelle/main/lss-leitstelle.user.js' };
   function lsGet(k) { try { return localStorage.getItem(k); } catch (_) { return null; } }
@@ -326,7 +326,7 @@
   // Höchstentfernung für die automatische Fahrzeugwahl des Einsatzhelfers (km, 0 = keine Grenze)
   function maxDistKm() { const r = safeGet('lst-maxdist'); const v = Number(r); return r === null || r === '' || isNaN(v) ? 15 : v; }
   function safeGet(k) { try { return localStorage.getItem(k); } catch (_) { return null; } }
-  function safeSet(k, v) { try { localStorage.setItem(k, v); } catch (_) { /* egal */ } }
+  function safeSet(k, v) { try { localStorage.setItem(k, v); return true; } catch (_) { return false; } }
   function loadJson(k, def) { try { return JSON.parse(safeGet(k)) || def; } catch (_) { return def; } }
   function esc(s) { return String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c])); }
   function fmtNum(n) { return Number(n || 0).toLocaleString('de-DE'); }
@@ -2941,10 +2941,15 @@
   // ===========================================================================
   // Fahrzeuge & Gebäude
   // ===========================================================================
-  let vehiclesLoading = false;
-  async function loadVehicles() {
-    if (vehiclesLoading) return;
-    vehiclesLoading = true;
+  let vehiclesLoading = null;
+  function loadVehicles() {
+    if (!vehiclesLoading) {
+      vehiclesLoading = refreshVehicles().finally(() => { vehiclesLoading = null; });
+    }
+    return vehiclesLoading;
+  }
+
+  async function refreshVehicles() {
     try {
       const res = await fetch('/api/vehicles', { credentials: 'same-origin', cache: 'no-store' });
       if (!res.ok) { console.warn('[LSS-Leitstelle] /api/vehicles antwortet mit', res.status); return; }
@@ -2975,8 +2980,6 @@
       updateNamesBtn();
     } catch (err) {
       console.warn('[LSS-Leitstelle] Fahrzeuge konnten nicht geladen werden', err);
-    } finally {
-      vehiclesLoading = false;
     }
   }
 
@@ -4591,18 +4594,38 @@
   const STATS_KEY = 'lst-stats';
   const stats = loadJson(STATS_KEY, null) || { credits: [], missions: [], alarms: {} };
   const dayKey = (d = new Date()) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+  // Nur eigene Änderungen auf den jeweils letzten Speicherstand anwenden.
+  const pendingStats = { credits: [], missions: [], alarms: [] };
   let statsDirty = false;
   function saveStats() {
     if (!statsDirty) return;
-    const cut = Date.now() - CFG.statsKeepDays * 86400000;
-    stats.credits = stats.credits.filter(c => c[0] >= cut);
-    stats.missions = stats.missions.filter(m => m[0] >= cut).slice(-5000);
-    const cutDay = dayKey(new Date(cut));
-    Object.keys(stats.alarms).forEach(k => { if (k < cutDay) delete stats.alarms[k]; });
-    safeSet(STATS_KEY, JSON.stringify(stats));
+    let next;
+    try {
+      next = JSON.parse(localStorage.getItem(STATS_KEY)) || { credits: [], missions: [], alarms: {} };
+      const cut = Date.now() - CFG.statsKeepDays * 86400000;
+      next.credits = next.credits.concat(pendingStats.credits).filter(c => c[0] >= cut).sort((a, b) => a[0] - b[0]);
+      next.missions = next.missions.concat(pendingStats.missions).filter(m => m[0] >= cut).sort((a, b) => a[0] - b[0]).slice(-5000);
+      for (const [day, bid] of pendingStats.alarms) {
+        const counts = next.alarms[day] || (next.alarms[day] = {});
+        counts[bid] = (counts[bid] || 0) + 1;
+      }
+      const cutDay = dayKey(new Date(cut));
+      Object.keys(next.alarms).forEach(k => { if (k < cutDay) delete next.alarms[k]; });
+      if (!safeSet(STATS_KEY, JSON.stringify(next))) throw new Error('Speicher nicht verfügbar');
+    } catch (err) {
+      console.warn('[LSS] Statistik wird später erneut gespeichert', err);
+      return;
+    }
+    Object.assign(stats, next);
+    for (const entries of Object.values(pendingStats)) entries.length = 0;
     statsDirty = false;
   }
-  setInterval(saveStats, 30000);
+  function scheduleStatsSave() {
+    if (statsDirty && navigator.locks) navigator.locks.request(STATS_KEY, saveStats).catch(() => saveStats());
+    else saveStats();
+  }
+  setInterval(scheduleStatsSave, 30000);
+  window.addEventListener('pagehide', saveStats);
   window.addEventListener('beforeunload', saveStats);
 
   async function sampleCredits() {
@@ -4610,7 +4633,9 @@
     try {
       const c = await fetch('/api/credits', { credentials: 'same-origin' }).then(r => r.json());
       if (c && c.credits_user_total !== undefined) {
-        stats.credits.push([Date.now(), Number(c.credits_user_total)]);
+        const sample = [Date.now(), Number(c.credits_user_total)];
+        stats.credits.push(sample);
+        pendingStats.credits.push(sample);
         statsDirty = true;
       }
     } catch (_) { /* egal */ }
@@ -4621,6 +4646,7 @@
   function statsAlarm(bid) {
     if (!bid || !PRIMARY_MODES.includes(state.mode)) return;
     const k = dayKey();
+    pendingStats.alarms.push([k, bid]);
     stats.alarms[k] = stats.alarms[k] || {};
     stats.alarms[k][bid] = (stats.alarms[k][bid] || 0) + 1;
     statsDirty = true;
@@ -4652,7 +4678,12 @@
     });
     ownMissions.forEach((o, id) => {
       if (now.has(id)) return;
-      if (o.started) { stats.missions.push([Date.now(), o.caption, o.credits]); statsDirty = true; }
+      if (o.started) {
+        const entry = [Date.now(), o.caption, o.credits];
+        stats.missions.push(entry);
+        pendingStats.missions.push(entry);
+        statsDirty = true;
+      }
       ownMissions.delete(id);
     });
   }
@@ -5293,6 +5324,8 @@
   setTimeout(() => { sweepMissionList(); listReady = true; }, 5000);
   loadVehicles();
   loadBuildings(true);
-  setInterval(loadVehicles, CFG.vehicleRefreshMs);
+  setInterval(() => {
+    if (Date.now() - state.vehiclesAt > 15000) loadVehicles();
+  }, CFG.vehicleRefreshMs);
   setInterval(() => loadBuildings(false), CFG.buildingRefreshMs);
 })();

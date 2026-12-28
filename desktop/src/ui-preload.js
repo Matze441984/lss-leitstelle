@@ -14,7 +14,7 @@ contextBridge.exposeInMainWorld('app', {
   summaryRefresh: () => ipcRenderer.invoke('ui:summary-refresh'),
   buildings: () => ipcRenderer.invoke('ui:buildings'),
   notesGet: () => ipcRenderer.invoke('ui:notes-get'),
-  notesSet: (bid, text) => ipcRenderer.invoke('ui:notes-set', bid, text),
+  notesSet: (accountId, bid, text) => ipcRenderer.invoke('ui:notes-set', accountId, bid, text),
   installUpdate: () => ipcRenderer.invoke('ui:install-update'),
   onSettings: fn => ipcRenderer.on('settings', (e, s) => fn(s)),
 });
