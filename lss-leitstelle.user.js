@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         LSS Leitstellenansicht
 // @namespace    https://eihsing360.de/lss
-// @version      1.33.1
+// @version      1.33.2
 // @description  Leitstellenspiel.de als Leitstelle: zwei Fenster (#dispo + #karte), ein Bildschirm (#einzel) oder Handy (#handy), Gebäude-/Lehrgangsübersicht (#gebaeude). Einsatzhelfer mit Engpass-Warnung, KH-Betten, Fahrzeug-Benennung, Töne, zwei Designs.
 // @author       Matze
 // @match        https://www.leitstellenspiel.de/
@@ -28,7 +28,7 @@
   // Skript eine neuere Fassung von GitHub, merkt sie sich und startet sie beim nächsten Laden statt der eingebauten.
   // Rückfall: stürzt die neue Fassung ab, wird sie übersprungen und die eingebaute läuft.
   // ===========================================================================
-  const SELF_VERSION = '1.33.1';   // muss mit @version oben übereinstimmen
+  const SELF_VERSION = '1.33.2';   // muss mit @version oben übereinstimmen
   const UPD = { code: 'lst-upd-code', ver: 'lst-upd-ver', fail: 'lst-upd-fail', bad: 'lst-upd-bad',
     url: 'https://raw.githubusercontent.com/Matze441984/lss-leitstelle/main/lss-leitstelle.user.js' };
   function lsGet(k) { try { return localStorage.getItem(k); } catch (_) { return null; } }
@@ -625,7 +625,9 @@
   .lst-credits { float:right; font:600 11px "Segoe UI", Arial, sans-serif; padding:2px 6px; border-radius:2px; margin-left:6px; }
   .lst-missing-badge { display:none; float:right; font:700 11px "Segoe UI", Arial, sans-serif; padding:2px 6px; border-radius:2px; margin-left:6px;
                        background:#e53935; color:#fff; }
-  .missionSideBarEntry.lst-missing .lst-missing-badge { display:inline-block; }
+  .missionSideBarEntry.lst-missing .lst-missing-badge,
+  .missionSideBarEntry.lst-covered-on-route .lst-missing-badge { display:inline-block; }
+  .missionSideBarEntry.lst-covered-on-route .lst-missing-badge { background:#23516e; color:#e7f6ff; }
   /* Priorität: Sprechwunsch & neue Einsätze oben (nur Anzeige-Reihenfolge, DOM bleibt unverändert) */
   body.lst-active [id^="mission_list"] { display:flex !important; flex-direction:column; }
   .lst-sw-badge { display:none; float:right; font:700 11px "Segoe UI", Arial, sans-serif; padding:2px 6px; border-radius:2px; margin-left:6px;
@@ -4477,11 +4479,7 @@
     entry.classList.toggle('lst-collapsed', collapsed);
     const tgl = entry.querySelector('.lst-entry-toggle');
     if (tgl) { const t = collapsed ? '▸' : '▾'; if (tgl.textContent !== t) tgl.textContent = t; }
-    const missEl = id && document.getElementById('mission_missing_' + id);
-    const missing = !!(missEl && missEl.textContent.trim());
-    entry.classList.toggle('lst-missing', missing);
-    const badge = entry.querySelector('.lst-missing-badge');
-    if (badge && missEl) badge.title = missEl.textContent.replace(/\s+/g, ' ').trim();
+    updateReinforcementBadge(entry, id);
   }
 
   // Reihenfolge: Sprechwunsch (-2) vor neuen Einsätzen ohne Fahrzeuge (-1) vor dem Rest (0, Spiel-Sortierung)
@@ -4614,7 +4612,7 @@
       body.insertBefore(bar, body.firstChild);
       bar.innerHTML = `<button type="button" data-lst-onlyopen="1"
         title="Nur Einsätze zeigen, bei denen etwas zu tun ist">Nur offene</button>
-        <button type="button" data-lst-reinforcements title="Zeigt Einsätze, bei denen das Spiel fehlende Mittel meldet">Nachforderung offen</button>
+        <button type="button" data-lst-reinforcements title="Zeigt Nachforderungen, die noch durch Alarmieren gedeckt werden müssen">Nachforderung offen</button>
         <button type="button" data-lst-show-all title="Wieder alle Einsätze zeigen" hidden></button>`;
     }
     const sync = (selector, active) => {
@@ -4668,7 +4666,6 @@
     if (!id) return;
     entryOpen.set(id, entry.classList.contains('lst-collapsed'));
     enhanceEntry(entry);
-    buildMissionIndex();
     renderEnroute(entry, id);
   }, true);
   document.addEventListener('click', e => {
@@ -4714,17 +4711,74 @@
     return e ? { drive: [...e.drive.values()], scene: [...e.scene] } : { drive: [], scene: [] };
   }
 
+  function vehicleRequirementRows(text) {
+    return text.split(/,\s*(?=\d+\s*[x×]?\s)/i).map(row => {
+      const match = row.trim().replace(/\.$/, '').match(/^(\d+)\s*[x×]?\s+(.+)$/i);
+      if (!match || !Number.isSafeInteger(Number(match[1])) || Number(match[1]) < 1) return null;
+      const label = match[2].trim();
+      const paren = (label.match(/\(([^)]+)\)/) || [])[1] || '';
+      const rule = REQ_RULES.find(r => r.re.test(label)) || (paren && REQ_RULES.find(r => r.re.test(paren.trim()))) || null;
+      return { n: Number(match[1]), label, rule };
+    });
+  }
+
+  function matchIncomingVehicles(needs, vehicles) {
+    // Jedes Fahrzeug darf nur eine Anforderung decken. Flexible Fahrzeuge
+    // können bei Bedarf einem anderen Bedarf zugeordnet werden.
+    const candidates = [...new Map(vehicles.filter(v => v.type != null).map(v => [String(v.vid), v])).values()]
+      .sort((a, b) => (a.arrive || Infinity) - (b.arrive || Infinity));
+    const attrs = candidates.map(v => attrsWithVt(v.type));
+    const fits = needs.map(need => need?.rule ? attrs.flatMap((a, i) => hasAny(a, need.rule.attrs) ? [i] : []) : []);
+    const assigned = new Map();
+    function findVehicle(slot, seen) {
+      for (const i of fits[slot.need]) {
+        if (seen.has(i)) continue;
+        seen.add(i);
+        if (!assigned.has(i) || findVehicle(assigned.get(i), seen)) {
+          assigned.set(i, slot);
+          return true;
+        }
+      }
+      return false;
+    }
+    needs.forEach((need, index) => {
+      for (let n = 0; n < Math.min(need?.n || 0, fits[index].length); n++) {
+        if (!findVehicle({ need: index }, new Set())) break;
+      }
+    });
+    const matches = needs.map(() => []);
+    assigned.forEach((slot, i) => matches[slot.need].push(candidates[i]));
+    return matches;
+  }
+
+  function coveredOnRoute(text, drive) {
+    if (!drive.length) return false;
+    const match = text.match(/^Fehlende Fahrzeuge:\s*(.+)$/i);
+    // Personal, Wasser, Material und unlesbare Zusatzanforderungen bleiben offen.
+    if (!match || /:|\bfehlend(?:e[smnr]?|er)|\bfehlt\b/i.test(match[1])) return false;
+    const needs = vehicleRequirementRows(match[1]);
+    if (needs.some(need => !need?.rule) || needs.reduce((sum, need) => sum + need.n, 0) > drive.length) return false;
+    return matchIncomingVehicles(needs, drive).every((list, i) => list.length === needs[i].n);
+  }
+
+  function updateReinforcementBadge(entry, id) {
+    const text = id ? document.getElementById('mission_missing_' + id)?.textContent.replace(/\s+/g, ' ').trim() || '' : '';
+    const covered = /^Fehlende Fahrzeuge:/i.test(text) && coveredOnRoute(text, incomingForMission(id).drive);
+    entry.classList.toggle('lst-missing', !!text && !covered);
+    entry.classList.toggle('lst-covered-on-route', covered);
+    const badge = entry.querySelector('.lst-missing-badge');
+    if (badge) {
+      const label = covered ? 'ANFAHRT' : 'FEHLT';
+      const title = covered ? 'Die angeforderten Fahrzeuge sind bereits auf Anfahrt. ' + text : text;
+      if (badge.textContent !== label) badge.textContent = label;
+      if (badge.title !== title) badge.title = title;
+    }
+  }
+
   function parseMissingVehicles(txt) {
     const m = String(txt || '').replace(/\s+/g, ' ').match(/Fehlende Fahrzeuge:\s*(.+?)(?=Fehlendes Personal:|Uns fehlt:|Fehlende |$)/i);
     if (!m) return [];
-    return m[1].split(/,\s*(?=\d+\s)/).map(x => x.trim().replace(/\.$/, '').match(/^(\d+)\s+(.+)$/)).filter(Boolean)
-      .map(x => {
-        const label = x[2].trim();
-        // Langer Name unbekannt? Dann die Kurzform in Klammern versuchen, z. B. "Gerätekraftwagen (GKW)"
-        const paren = (label.match(/\(([^)]+)\)/) || [])[1] || '';
-        const rule = REQ_RULES.find(r => r.re.test(label)) || (paren && REQ_RULES.find(r => r.re.test(paren.trim()))) || null;
-        return { n: Number(x[1]), label, rule };
-      });
+    return vehicleRequirementRows(m[1]).filter(Boolean);
   }
 
   function attrsWithVt(t) {
@@ -4749,7 +4803,6 @@
     enrouteBusy = true;
     while (enrouteQueue.length) {
       const id = enrouteQueue.shift();
-      buildMissionIndex();
       const sig = ownAtMission(id).drive.map(d => d.vid).sort().join(',');
       try {
         const res = await fetch('/missions/' + id, { credentials: 'same-origin' });
@@ -4784,34 +4837,36 @@
     enrouteBusy = false;
   }
 
-  function renderEnroute(entry, id) {
-    if (!id) return;
-    // Eingeklappter Einsatz: Anfahrt-Details sind unsichtbar – nichts berechnen, keine Einsatzseite laden
-    if (entry.classList.contains('lst-collapsed')) return;
+  function incomingForMission(id, requestDetails = false) {
     const own = ownAtMission(id);
+    const sig = own.drive.map(d => d.vid).sort().join(',');
+    const cached = enrouteCache.get(id);
+    const maxAge = Date.now() - (enrouteOpened.get(id) || 0) < 600000 ? 15000 : 60000;
+    const fresh = cached && cached.sig === sig && Date.now() - cached.at <= maxAge;
+    if (requestDetails && !fresh) queueEnrouteFetch(id);
+    if (!fresh || !cached.list) return { drive: own.drive, scene: own.scene, later: [] };
+
+    const changedSince = (d, matches) => {
+      const vehicle = state.vehicles.get(Number(d.vid));
+      return !!vehicle && (vehicle.radioAt || 0) > cached.at && !matches(vehicle);
+    };
+    const drive = new Map();
+    for (const d of cached.list) {
+      if (!d.later && (!d.arrive || d.arrive > Date.now() - 60000) &&
+          !changedSince(d, v => v.mission === id && v.fms === 3)) drive.set(d.vid, d);
+    }
+    for (const d of own.drive) if (!drive.has(d.vid)) drive.set(d.vid, d);
+    const later = cached.list.filter(d => d.later && !drive.has(d.vid))
+      .filter(d => { const v = state.vehicles.get(Number(d.vid)); return !v || v.mission !== id || v.fms !== 4; })
+      .filter(d => !changedSince(d, v => v.fms === 4 || v.fms === 3 && v.mission !== id));
+    return { drive: [...drive.values()], scene: own.scene, later };
+  }
+
+  function renderEnroute(entry, id) {
+    if (!id || entry.classList.contains('lst-collapsed')) return;
     const missEl = document.getElementById('mission_missing_' + id);
     const needs = missEl ? parseMissingVehicles(missEl.textContent) : [];
-    let drive = own.drive;
-    let later = [];
-    if (needs.length) {
-      const sig = own.drive.map(d => d.vid).sort().join(',');
-      const c = enrouteCache.get(id);
-      // Nach dem Öffnen des Alarmfensters öfter nachsehen (Weiteralarmierungen ändern keinen Status)
-      const maxAge = Date.now() - (enrouteOpened.get(id) || 0) < 600000 ? 15000 : 60000;
-      if (!c || c.sig !== sig || Date.now() - c.at > maxAge) queueEnrouteFetch(id);
-      if (c && c.list && c.sig === sig) {
-        // Seite liefert Typ + Ankunft (auch Verband); eigene Funk-Änderungen seitdem bleiben berücksichtigt
-        // Anhänger melden keinen Status über den Funk – die Einsatzseite ist hier maßgeblich.
-        // Nur wenn der Funk NACH dem Lesen der Seite etwas anderes gemeldet hat, gilt der Funk.
-        const changedSince = (d, ok) => { const v = state.vehicles.get(Number(d.vid)); return !!v && (v.radioAt || 0) > c.at && !ok(v); };
-        drive = c.list.filter(d => !d.later).filter(d => d.arrive === 0 || d.arrive > Date.now() - 60000)
-          .filter(d => !changedSince(d, v => v.mission === id && v.fms === 3));
-        own.drive.forEach(d => { if (!drive.some(x => x.vid === d.vid)) drive.push(d); });
-        later = c.list.filter(d => d.later).filter(d => !drive.some(x => x.vid === d.vid))
-          .filter(d => { const v = state.vehicles.get(Number(d.vid)); return !v || v.mission !== id || v.fms !== 4; })
-          .filter(d => !changedSince(d, v => v.fms === 4 || v.fms === 3 && v.mission !== id));
-      }
-    }
+    const { drive, scene, later } = incomingForMission(id, needs.length > 0);
     // Eigene Warteschlange des Skripts ("danach hierher")
     Object.keys(queue).forEach(vid => {
       const q = queue[vid];
@@ -4827,15 +4882,16 @@
     let rowsHtml = '';
     let rowCount = 0;
     if (needs.length) {
-      const used = new Set();
+      const incoming = matchIncomingVehicles(needs, drive);
+      const laterMatches = matchIncomingVehicles(needs.map((nd, i) => ({ ...nd, n: nd.n - incoming[i].length })), later);
       rowCount = needs.length;
-      rowsHtml = needs.map(nd => {
-        if (!nd.rule) return `<div class="lst-er-row lst-er-unk">${nd.n}× ${esc(nd.label)}: ${drive.length ? 'Zuordnung unbekannt' : 'nichts unterwegs'}</div>`;
-        const fits = d => !used.has(d.vid) && d.type !== null && hasAny(attrsWithVt(d.type), nd.rule.attrs);
-        const hits = drive.filter(fits).sort((a, b) => (a.arrive || Infinity) - (b.arrive || Infinity)).slice(0, nd.n);
-        hits.forEach(h => used.add(h.vid));
-        const lat = later.filter(fits).slice(0, nd.n - hits.length);
-        lat.forEach(h => used.add(h.vid));
+      rowsHtml = needs.map((nd, i) => {
+        if (!nd.rule) {
+          tally.miss += nd.n;
+          return `<div class="lst-er-row lst-er-unk">${nd.n}× ${esc(nd.label)}: ${drive.length ? 'Zuordnung unbekannt' : 'nichts unterwegs'}</div>`;
+        }
+        const hits = incoming[i];
+        const lat = laterMatches[i];
         const all = hits.length + lat.length;
         tally.ok += hits.length; tally.later += lat.length; tally.miss += Math.max(0, nd.n - all);
         const cls = hits.length >= nd.n ? 'lst-er-ok' : all >= nd.n ? 'lst-er-later' : all ? 'lst-er-part' : 'lst-er-none';
@@ -4848,10 +4904,10 @@
         return `<div class="lst-er-row ${cls}">${head}${who ? ': ' + who : ''}</div>`;
       }).join('');
     }
-    if (drive.length || own.scene.length || later.length || rowCount) {
+    if (drive.length || scene.length || later.length || rowCount) {
       const parts = [];
       if (drive.length) parts.push(`🚨 ${drive.length} unterwegs`);
-      if (own.scene.length) parts.push(`📍 ${own.scene.length} vor Ort`);
+      if (scene.length) parts.push(`📍 ${scene.length} vor Ort`);
       if (later.length) parts.push(`⏭ ${later.length} danach`);
       if (rowCount) {
         // Ampel über die fehlenden Fahrzeuge

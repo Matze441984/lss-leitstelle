@@ -296,3 +296,87 @@ test('Tickende Countdowns lösen weder Listen-Sweep noch Neuberechnung der Zähl
   assert.equal(updates,1);
   assert.equal(stats,1);
 });
+
+function coverageContext(extra = {}) {
+  const ctx = { ...extra };
+  vm.runInNewContext(section(script,'const REQ_RULES =','const DEFAULT_TYPE_ATTRS =') +
+    section(script,'function hasAny(','\n') + '\n' +
+    section(script,'function vehicleRequirementRows','function fmtEta'),ctx);
+  ctx.attrsOfType = type => ({9001:{fire:1},9002:{fire:1,rw:1},9003:{dlk:1}}[type] || {});
+  return ctx;
+}
+
+test('Anfahrende Fahrzeuge decken nur belegte Anforderungen und werden nicht doppelt gezählt', () => {
+  const {coveredOnRoute} = coverageContext();
+  const lf = {vid:'1',type:9001}, combined = {vid:'2',type:9002}, dlk = {vid:'3',type:9003};
+  assert.equal(coveredOnRoute('Fehlende Fahrzeuge: 1 Löschfahrzeug', [lf]),true);
+  assert.equal(coveredOnRoute('Fehlende Fahrzeuge: 1x Löschfahrzeug, 1× Rüstwagen', [combined,lf]),true);
+  assert.equal(coveredOnRoute('Fehlende Fahrzeuge: 2 Löschfahrzeuge', [lf,lf]),false);
+  assert.equal(coveredOnRoute('Fehlende Fahrzeuge: 1 Drehleiter', [lf]),false);
+  assert.equal(coveredOnRoute('Fehlende Fahrzeuge: 1 Drehleiter, 1 unbekanntes Fahrzeug', [dlk,lf]),false);
+  assert.equal(coveredOnRoute('Fehlende Fahrzeuge: 1 Drehleiter Fehlendes Personal: 6', [dlk]),false);
+  assert.equal(coveredOnRoute('Fehlende Fahrzeuge: 1 Drehleiter Uns fehlt: Wasser', [dlk]),false);
+  assert.equal(coveredOnRoute('Fehlende Fahrzeuge: 1 Drehleiter, Licht fehlt', [dlk]),false);
+});
+
+test('Eingeklappte Einsätze werden bei vollständiger Deckung in beiden Filtern ausgeblendet', () => {
+  let text = 'Fehlende Fahrzeuge: 1 Drehleiter';
+  let drive = [{vid:'1',type:9003}];
+  const classes = new Set(['lst-collapsed']);
+  const badge = {};
+  const entry = {
+    querySelector: key => key === '.lst-missing-badge' ? badge : null,
+    querySelectorAll: () => [],
+    classList:{contains:c=>classes.has(c),toggle(c,active){if(active)classes.add(c);else classes.delete(c);}},
+  };
+  const ctx = coverageContext({
+    document:{getElementById:()=>({textContent:text})},
+    incomingForMission:()=>({drive, later:[{vid:'2',type:9003}]}),
+    onlyOpen:true, onlyReinforcements:false,
+  });
+  vm.runInNewContext(section(script,'function needsAction','function updateOpenFilterBar'),ctx);
+  function refresh(onlyOpen, reinforcements, calls = []) {
+    ctx.onlyOpen = onlyOpen;
+    ctx.onlyReinforcements = reinforcements;
+    ctx.updateReinforcementBadge(entry,'10');
+    ctx.applyOpenFilter(entry,'10',new Set(calls));
+  }
+  refresh(false,true);
+  assert.equal(badge.textContent,'ANFAHRT');
+  assert.equal(classes.has('lst-hidden-done'),true);
+  refresh(true,false);
+  assert.equal(classes.has('lst-hidden-done'),true);
+  refresh(true,false,['10']);
+  assert.equal(classes.has('lst-hidden-done'),false);
+  drive = [];
+  refresh(false,true);
+  assert.equal(badge.textContent,'FEHLT');
+  assert.equal(classes.has('lst-hidden-done'),false);
+  text = '';
+  refresh(false,true);
+  assert.equal(classes.has('lst-missing'),false);
+  assert.equal(classes.has('lst-covered-on-route'),false);
+});
+
+test('Anfahrtdaten aus Einsatzdetails müssen frisch sein und dürfen dem Funk nicht widersprechen', () => {
+  const local = {vid:'1',type:4,arrive:0};
+  const foreign = {vid:'2',type:4,arrive:0};
+  const reassigned = {vid:'3',type:4,arrive:0};
+  const queued = {vid:'4',type:4,arrive:0,later:true};
+  const at = Date.now();
+  const cached = {at,sig:'1',list:[local,foreign,reassigned,queued]};
+  let fetches = 0;
+  const ctx = {ownAtMission:()=>({drive:[local],scene:[]}), enrouteCache:new Map([['10',cached]]),
+    enrouteOpened:new Map(), queueEnrouteFetch:()=>{fetches++;},
+    state:{vehicles:new Map([[3,{radioAt:at+1,mission:'11',fms:3}]])}};
+  vm.runInNewContext(section(script,'function incomingForMission','function renderEnroute'),ctx);
+  const ids = list => Array.from(list,v=>v.vid);
+  const current = ctx.incomingForMission('10');
+  assert.deepEqual(ids(current.drive),['1','2']);
+  assert.deepEqual(ids(current.later),['4']);
+  cached.at -= 120000;
+  assert.deepEqual(ids(ctx.incomingForMission('10').drive),['1']);
+  assert.equal(fetches,0);
+  ctx.incomingForMission('10',true);
+  assert.equal(fetches,1);
+});
