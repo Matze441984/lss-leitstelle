@@ -61,7 +61,7 @@ function readGameApi(ses, name, maxAge) {
     });
   }
   const old = entries.get(name);
-  if (old?.pending) return old.pending;
+  if (old?.pending) return old.pending.then(value => ({ ...value, network: false }));
   if (old?.value && Date.now() - old.value.at < maxAge) return Promise.resolve(old.value);
   const startedAt = Date.now();
   const entry = {};
@@ -80,7 +80,7 @@ function readGameApi(ses, name, maxAge) {
     } finally { entry.pending = null; }
   })();
   entries.set(name, entry);
-  return entry.pending;
+  return entry.pending.then(value => ({ ...value, network: true }));
 }
 const today = () => { const d = new Date(); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`; };
 const icon = name => nativeImage.createFromPath(path.join(IMG, name));

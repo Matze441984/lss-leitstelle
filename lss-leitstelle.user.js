@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         LSS Leitstellenansicht
 // @namespace    https://eihsing360.de/lss
-// @version      1.32.0
+// @version      1.33.0
 // @description  Leitstellenspiel.de als Leitstelle: zwei Fenster (#dispo + #karte), ein Bildschirm (#einzel) oder Handy (#handy), Gebäude-/Lehrgangsübersicht (#gebaeude). Einsatzhelfer mit Engpass-Warnung, KH-Betten, Fahrzeug-Benennung, Töne, zwei Designs.
 // @author       Matze
 // @match        https://www.leitstellenspiel.de/
@@ -28,7 +28,7 @@
   // Skript eine neuere Fassung von GitHub, merkt sie sich und startet sie beim nächsten Laden statt der eingebauten.
   // Rückfall: stürzt die neue Fassung ab, wird sie übersprungen und die eingebaute läuft.
   // ===========================================================================
-  const SELF_VERSION = '1.32.0';   // muss mit @version oben übereinstimmen
+  const SELF_VERSION = '1.33.0';   // muss mit @version oben übereinstimmen
   const UPD = { code: 'lst-upd-code', ver: 'lst-upd-ver', fail: 'lst-upd-fail', bad: 'lst-upd-bad',
     url: 'https://raw.githubusercontent.com/Matze441984/lss-leitstelle/main/lss-leitstelle.user.js' };
   function lsGet(k) { try { return localStorage.getItem(k); } catch (_) { return null; } }
@@ -638,7 +638,7 @@
   .missionSideBarEntry.lst-soon .lst-soon-badge { display:inline-block; }
   /* Anfahrt: wer ist unterwegs / vor Ort, deckt das die fehlenden Fahrzeuge ab? */
   .missionSideBarEntry.lst-hidden-done { display:none !important; }
-  #lst-openfilter { display:flex; align-items:center; gap:8px; padding:3px 6px; font:12px "Segoe UI", Arial, sans-serif; }
+  #lst-openfilter { display:flex; align-items:center; flex-wrap:wrap; gap:8px; padding:3px 6px; font:12px "Segoe UI", Arial, sans-serif; }
   #lst-openfilter button { font:600 12px "Segoe UI", Arial, sans-serif; padding:2px 8px; border-radius:3px; cursor:pointer;
     background:transparent; color:inherit; border:1px solid rgba(128,128,128,.5); }
   #lst-openfilter button.lst-on { border-color:#ffb300; color:#ffb300; }
@@ -1518,6 +1518,28 @@
     if (navigator.clipboard && navigator.clipboard.writeText) return navigator.clipboard.writeText(t).then(() => true, old);
     return Promise.resolve(old());
   }
+  let diagnosticsOn = safeGet('lst-diagnostics') === '1';
+  const diagnostics = { api: [], full: [], partial: [] };
+  function recordDiagnostic(kind, value = 0) {
+    if (!diagnosticsOn) return;
+    const samples = diagnostics[kind];
+    const now = Date.now();
+    while (samples.length && samples[0].at <= now - 60000) samples.shift();
+    samples.push({ at: now, value });
+  }
+  function diagnosticsHtml() {
+    if (!diagnosticsOn) return '';
+    const samples = key => diagnostics[key].filter(x => x.at > Date.now() - 60000);
+    const duration = key => {
+      const runs = samples(key);
+      if (!runs.length) return '–';
+      const average = runs.reduce((sum, item) => sum + item.value, 0) / runs.length;
+      return average.toLocaleString('de-DE', { maximumFractionDigits: 2 }) + ' ms (' + runs.length + '×)';
+    };
+    return `<div class="lst-s-hint">Letzte 60 Sekunden in diesem Fenster · API-Netzabrufe: ${samples('api').length}<br>
+      Einsatzliste komplett: ${duration('full')} · gezielt: ${duration('partial')}</div>`;
+  }
+
   function renderSettings() {
     const gaps = gapList();
     const seg = (items, cur, act) => `<div class="lst-s-seg">${items.map(([v, t]) => `<button type="button" class="${String(cur) === String(v) ? 'lst-on' : ''}" data-act="${act}" data-v="${v}">${t}</button>`).join('')}</div>`;
@@ -1541,6 +1563,10 @@
       <div class="lst-s-hint">Anforderungen, die der Einsatzhelfer noch nicht kennt und deshalb nicht auswählen kann.</div>
       ${gaps.slice(0, 15).map(x => `<div class="lst-gap"><b>${esc(x.name)}</b><small>${x.n}× · zuletzt ${new Date(x.last).toLocaleDateString('de-DE')} bei „${esc(x.mission)}“</small></div>`).join('') || '<div class="lst-gap">Keine Lücken gefunden ✓</div>'}
       ${gaps.length ? `<div class="lst-s-row" style="justify-content:flex-end"><button type="button" data-act="gaps:copy">📋 ${gapCopied || 'Kopieren'}</button><button type="button" data-act="gaps:clear">Liste leeren</button></div>` : ''}
+      <h4>Performance-Diagnose</h4>
+      <div class="lst-s-row"><span>Messung in diesem Fenster</span>${onoff(diagnosticsOn, 'diagnostics')}</div>
+      ${diagnosticsHtml()}
+      ${diagnosticsOn ? '<button type="button" data-act="diagnostics-refresh">Messwerte anzeigen</button>' : ''}
       <h4>Version</h4>
       <div class="lst-s-row"><span>Läuft<div class="lst-s-hint">${runningFromUpdate ? 'nachgeladenes Update' : 'eingebaute Fassung'}</div></span><b>${SELF_VERSION}</b></div>
       <div class="lst-s-row"><span>Neueste auf GitHub<div class="lst-s-hint">${esc(updInfo.status)}</div></span><b>${updInfo.latest ? esc(updInfo.latest) : '–'}</b></div>
@@ -1574,6 +1600,11 @@
       else if (arg === 'load') loadUpdate();
       else if (arg === 'reset') { lsDel(UPD.code); lsDel(UPD.ver); lsDel(UPD.fail); lsDel(UPD.bad); location.reload(); }
       return;
+    }
+    if (act === 'diagnostics') {
+      diagnosticsOn = v === '1';
+      safeSet('lst-diagnostics', v);
+      for (const samples of Object.values(diagnostics)) samples.length = 0;
     }
     if (act === 'vol') { state.soundIdx = Number(v); safeSet(KEYS.sound, String(state.soundIdx)); updateSoundBtn(); if (state.soundIdx > 0) playTone('verband', true); }
     else if (act === 'kind') safeSet('lst-snd-' + arg, v);
@@ -2294,7 +2325,7 @@
       return `<div class="lst-h-pers">👤 Fehlt: <b>${esc(needs.map(x => x.n + '× ' + x.t).join(', '))}</b>
         ${bld.loadingPers ? ` – ${esc(bld.progress || 'lade Personal …')}` : '<button type="button" data-lst-loadpers="1">Personal einlesen und Vorschläge zeigen</button>'}</div>`;
     }
-    if (Date.now() - bld.personalsAt > PERS_MAX_AGE) ensurePersons();
+
     if (!bld.meta && !bld.loadingMeta) loadVehicleMeta(false);
     // Wer ist schon mit passender Ausbildung unterwegs? (Das Spiel zählt nur Personal vor Ort.)
     const T = bld.meta ? bld.meta.types : {};
@@ -2445,13 +2476,32 @@
     }).join('')}</div>`;
   }
 
+  let vehiclesByType;
+  function indexVehiclesByType() {
+    vehiclesByType = new Map();
+    let order = 0;
+    state.vehicles.forEach((v, id) => {
+      if (v.type === null) return;
+      if (!vehiclesByType.has(v.type)) vehiclesByType.set(v.type, []);
+      vehiclesByType.get(v.type).push({ id, v, order: order++ });
+    });
+  }
+
   function bottleneckLine(r, missionId, missing, doc) {
     // Daten bei Bedarf auffrischen (asynchron, die Anzeige aktualisiert sich jede Sekunde)
     if (Date.now() - state.vehiclesAt > 30000) loadVehicles();
     loadMissionEnds();
     const own = [];
-    const vAttrs = v => { const a = Object.assign({}, attrsOfType(v.type) || {}); if (/(^|\W)ITW(\W|$)/.test(String(v.caption || ''))) a.vt_itw = 1; return a; };
-    state.vehicles.forEach((v, id) => { if (v.type !== null && hasAny(vAttrs(v), r.attrs)) own.push({ id, ...v }); });
+    if (!vehiclesByType) indexVehiclesByType();
+    for (const [type, group] of vehiclesByType) {
+      const match = hasAny(attrsOfType(type), r.attrs);
+      if (!match && !r.attrs.includes('vt_itw')) continue;
+      for (const { id, v, order } of group) {
+        if (match || /(^|\W)ITW(\W|$)/.test(String(v.caption || ''))) own.push({ id, ...v, order });
+      }
+    }
+    // Die bisherige Reihenfolge für gleichwertige Fahrzeuge beibehalten.
+    own.sort((a, b) => a.order - b.order);
     const label = `<b>${esc(r.label)}</b>`;
     if (!own.length) return `<div>⚠ ${label}: hast du nicht – ggf. kaufen (Gebäude → Lehrgänge → Kaufberater).</div>`;
     const now = Date.now() / 1000;
@@ -2582,12 +2632,46 @@
   const TRAILER_TRACTIVE = { 178: [176], 141: [140, 138], 110: [41], 112: [122], 101: [123, 100], 102: [123, 100], 44: [41, 39, 45], 43: [42], 183: [181], 146: [145], 92: [93], 66: [65], 67: [65], 68: [65] };
   // Fahrzeuge, die nur zusammen Sinn ergeben: Logistik-Verpflegung = LKW + Anhänger + MTW mit dem Rest des Trupps
   const COMPANIONS = { 176: [177], 178: [177] };
+  function vehicleCandidates(doc) {
+    const sorted = [...doc.querySelectorAll('.vehicle_checkbox')].map(cb => {
+      const distance = parseFloat(cb.getAttribute('data-distance'));
+      return { cb, attrs: attrsFromCheckbox(cb), dist: distance || 999, known: !isNaN(distance),
+        trailer: cb.getAttribute('trailer') === '1', itw: isItwCheckbox(cb) };
+    }).sort((a, b) => (a.trailer - b.trailer) || (a.itw - b.itw) || (a.dist - b.dist));
+    const byAttribute = new Map();
+    sorted.forEach((candidate, rank) => {
+      candidate.rank = rank;
+      for (const [key, value] of Object.entries(candidate.attrs)) {
+        if (!value || value === '0') continue;
+        if (!byAttribute.has(key)) byAttribute.set(key, []);
+        byAttribute.get(key).push(candidate);
+      }
+    });
+    const grouped = new WeakMap();
+    return keys => {
+      let matches = sorted;
+      if (keys && keys.length === 1) matches = byAttribute.get(keys[0]) || [];
+      else if (keys) {
+        if (!grouped.has(keys)) grouped.set(keys, [...new Set(keys.flatMap(key => byAttribute.get(key) || []))].sort((a, b) => a.rank - b.rank));
+        matches = grouped.get(keys);
+      }
+      return matches.filter(c => !c.cb.checked && !c.cb.disabled && c.cb.isConnected);
+    };
+  }
   function ensureTractives(doc) {
     const all = [...doc.querySelectorAll('.vehicle_checkbox')];
     const bOf = cb => String(cb.getAttribute('building_id') || '').split('_')[0];
+    const byStationAndType = new Map();
+    const key = (station, type) => station + ':' + type;
+    for (const cb of all) {
+      const id = key(bOf(cb), cb.getAttribute('vehicle_type_id'));
+      if (!byStationAndType.has(id)) byStationAndType.set(id, []);
+      byStationAndType.get(id).push(cb);
+    }
+    const atStation = (cb, type) => byStationAndType.get(key(bOf(cb), type)) || [];
     all.filter(cb => cb.checked && COMPANIONS[cb.getAttribute('vehicle_type_id')]).forEach(v => {
       COMPANIONS[v.getAttribute('vehicle_type_id')].map(String).forEach(t => {
-        const same = all.filter(cb => cb.getAttribute('vehicle_type_id') === t && bOf(cb) === bOf(v));
+        const same = atStation(v, t);
         if (same.some(cb => cb.checked)) return;
         const pick = same.find(cb => !cb.disabled);
         if (pick) pick.click();
@@ -2602,7 +2686,7 @@
         return;
       }
       const types = TRAILER_TRACTIVE[tr.getAttribute('vehicle_type_id')].map(String);
-      const same = all.filter(cb => types.includes(cb.getAttribute('vehicle_type_id')) && bOf(cb) === bOf(tr) && !claimed.has(cb));
+      const same = types.flatMap(type => atStation(tr, type)).filter(cb => !claimed.has(cb));
       let tractor = same.find(cb => cb.checked);
       if (!tractor) {
         // Reihenfolge der Typliste = Vorrang (z. B. LKW 7 vor MLW 4), dann Entfernung
@@ -2621,10 +2705,8 @@
     const r = allReqs(doc, help).reqs[idx];
     if (!r || !r.attrs) return '';
     const label = r.label || r.name;
-    const cands = () => [...doc.querySelectorAll('.vehicle_checkbox:not(:checked):not(:disabled)')]
-      .map(cb => ({ cb, attrs: attrsFromCheckbox(cb), dist: parseFloat(cb.getAttribute('data-distance')) || 999, trailer: cb.getAttribute('trailer') === '1', itw: isItwCheckbox(cb) }))
-      .filter(c => hasAny(c.attrs, r.attrs))
-      .sort((a, b) => (a.trailer - b.trailer) || (a.itw - b.itw) || (a.dist - b.dist));
+    const candidates = vehicleCandidates(doc);
+    const cands = () => candidates(r.attrs);
     const state0 = () => { const v = collectVehicles(doc); return { have: reqCount(r, v.onScene) + reqCount(r, v.driving), sel: reqCount(r, v.selected) }; };
     let st = state0();
     // Durch die eigene Auswahl gedeckt → ein gewähltes Fahrzeug (das am weitesten entfernte) wieder abwählen
@@ -2656,11 +2738,9 @@
   function selectMissingInner(doc, help) {
     const usable = allReqs(doc, help).reqs.filter(r => r.attrs && !(r.prob && r.prob < 50));
     const limit = maxDistKm();
-    const freeAll = () => [...doc.querySelectorAll('.vehicle_checkbox:not(:checked):not(:disabled)')]
-      .map(cb => ({ cb, attrs: attrsFromCheckbox(cb), dist: parseFloat(cb.getAttribute('data-distance')) || 999, known: !isNaN(parseFloat(cb.getAttribute('data-distance'))), trailer: cb.getAttribute('trailer') === '1', itw: isItwCheckbox(cb) }))
-      .sort((a, b) => (a.trailer - b.trailer) || (a.itw - b.itw) || (a.dist - b.dist)); // erst Fahrzeuge, ITW zuletzt (für Intensivverlegungen frei halten), dann Anhänger/AB
+    const freeAll = vehicleCandidates(doc);
     // Höchstentfernung: zu weit entfernte Fahrzeuge werden nicht automatisch gewählt (unbekannte Entfernung bleibt erlaubt)
-    const free = () => freeAll().filter(c => !limit || !c.known || c.dist <= limit);
+    const free = keys => freeAll(keys).filter(c => !limit || !c.known || c.dist <= limit);
     const notAvailable = new Set();
     const farInfo = new Map();
     for (let guard = 0; guard < 60; guard++) {
@@ -2673,14 +2753,15 @@
         const isGrtw = c => !!c.attrs['vt_' + GRTW_TYPE];
         // Viele Patienten: erst den GRTW, sonst normal (GRTW nicht für 1–2 Patienten verbrauchen)
         // Krankentransport: echte KTW zuerst, RTW/NAW nur als Ersatz, wenn kein KTW mehr frei ist (RTW bleiben für Notfälle)
-        const pref = open.prefer ? free().find(c => hasAny(c.attrs, open.prefer)) : null;
-        const cand = pref || (open.wt && remaining >= 3 && free().find(c => isGrtw(c) && hasAny(c.attrs, open.attrs)))
-          || free().find(c => hasAny(c.attrs, open.attrs) && !(open.wt && isGrtw(c) && remaining < 3))
-          || free().find(c => hasAny(c.attrs, open.attrs));
+        const matching = free(open.attrs);
+        const pref = open.prefer ? matching.find(c => hasAny(c.attrs, open.prefer)) : null;
+        const cand = pref || (open.wt && remaining >= 3 && matching.find(isGrtw))
+          || matching.find(c => !(open.wt && isGrtw(c) && remaining < 3))
+          || matching[0];
         if (cand) cand.cb.click();
         else {
           notAvailable.add(open);
-          const far = limit ? freeAll().find(c => c.known && c.dist > limit && hasAny(c.attrs, open.attrs)) : null;
+          const far = limit ? freeAll(open.attrs).find(c => c.known && c.dist > limit) : null;
           if (far) farInfo.set(open, 'nächster frei ' + String(Math.round(far.dist * 10) / 10).replace('.', ',') + ' km');
         }
         continue;
@@ -2722,7 +2803,7 @@
         const miss = persNeeds(doc, help, crew).map(x => { const c = crew[x.cat] || { on: 0, drv: 0, sel: 0 }; return { cat: x.cat, rest: x.n - c.on - c.drv - c.sel }; }).filter(x => x.rest > 0);
         const next = miss.map(x => {
           const crewOf = c => (state.vehicles.get(Number(c.cb.value)) || {}).crew || 0;
-          const f = (added[x.cat] || 0) >= 10 ? [] : free().filter(c => hasAny(c.attrs, PERS_FILL[x.cat]) && !c.trailer && !c.itw && crewOf(c) > 0 && catOfVehicle(c.cb.value, c.cb.getAttribute('vehicle_type_id')) === x.cat);
+          const f = (added[x.cat] || 0) >= 10 ? [] : free(PERS_FILL[x.cat]).filter(c => !c.trailer && !c.itw && crewOf(c) > 0 && catOfVehicle(c.cb.value, c.cb.getAttribute('vehicle_type_id')) === x.cat);
           const pick = f.find(c => crewOf(c) >= 6) || f[0];
           return pick ? { cat: x.cat, cb: pick.cb } : null;
         }).find(Boolean);
@@ -2971,10 +3052,15 @@
   }
 
   async function sharedGameApi(name, maxAge) {
-    if (APP && typeof APP.readApi === 'function') return APP.readApi(name, maxAge);
+    if (APP && typeof APP.readApi === 'function') {
+      const response = await APP.readApi(name, maxAge);
+      if (response.network) recordDiagnostic('api');
+      return response;
+    }
     const url = '/api/' + name;
     async function download() {
       const startedAt = Date.now();
+      recordDiagnostic('api');
       const response = await fetch(url, {
         credentials: 'same-origin', cache: 'no-store', signal: AbortSignal.timeout?.(20000),
       });
@@ -3046,6 +3132,8 @@
         const mid = v.radioAt >= startedAt ? previousSprech.get(id) : v.mission;
         if (v.fms === 5 && mid) state.sprech.set(id, mid);
       });
+      missionIndex = null;
+      vehiclesByType = null;
       scheduleSweep();
       renderAll();
       updateNamesBtn();
@@ -3117,6 +3205,8 @@
           const vid = Number(msg.id);
           const v = state.vehicles.get(vid);
           const before = v ? v.fms : null;
+          const previousMission = v?.mission;
+          const previousSprech = state.sprech.get(vid);
           if (v && v.fms !== fms) { if (fms === 3 && (v.fms === 1 || v.fms === 2)) statsAlarm(v.building); v.since = Date.now(); }
           if (v) { v.fms = fms; v.radioAt = Date.now(); } else { state.vehicles.set(vid, { type: null, fms, building: null, caption: msg.caption || '', mission: null }); scheduleVehicleReload(); }
           if (v && (fms === 1 || fms === 2)) { v.mission = null; if (queue[vid]) setTimeout(() => runQueued(String(vid)), 1500); }
@@ -3130,8 +3220,10 @@
           if (fms === 5 && msg.mission_id > 0) state.sprech.set(vid, String(msg.mission_id));
           else if (fms === 5) scheduleVehicleReload();
           else state.sprech.delete(vid);
+          const vehicle = state.vehicles.get(vid);
+          updateMissionIndex(vid, previousMission, vehicle);
           scheduleRender();
-          scheduleSweep();
+          scheduleSweep([previousMission, vehicle?.mission, previousSprech, state.sprech.get(vid)].filter(Boolean));
         }
       } catch (_) { /* nie das Spiel stören */ }
       return orig.apply(this, arguments);
@@ -3220,17 +3312,21 @@
     }, 0);
   }
 
-  function renderCounts() {
+  let missionTotals;
+  function collectMissionTotals() {
     const missions = Object.entries(MISSION_LISTS).map(([label, ids]) => ({ label, n: countMissions(ids) }));
-    const byFms = {};
-    state.vehicles.forEach(v => { byFms[v.fms] = (byFms[v.fms] || 0) + 1; });
-    const s5 = byFms[5] || 0;
-    // Summe der durchschnittlichen Credits aller eigenen Einsätze
     let sum = 0;
     OWN_LISTS.forEach(id => {
       const el = document.getElementById(id);
       if (el) el.querySelectorAll(LIVE_ENTRY).forEach(e => { sum += entryCredits(e); });
     });
+    return { missions, sum };
+  }
+  function renderCounts(refreshMissions = false) {
+    if (refreshMissions === true || !missionTotals) missionTotals = collectMissionTotals();
+    const { missions, sum } = missionTotals;
+    let s5 = 0;
+    for (const v of state.vehicles.values()) if (v.fms === 5) s5++;
     const countsHtml =
       missions.map(m => `<span class="lst-cnt">${m.label}<b>${m.n}</b></span>`).join(' &nbsp; ') +
       ` &nbsp; <span class="lst-cnt lst-s5${s5 ? ' lst-alert' : ''}" style="cursor:pointer;${s5 ? 'color:#ff5252' : ''}" title="Klick: Sprechwünsche gesammelt abarbeiten">Sprechw.<b>${s5}</b></span>` +
@@ -3454,6 +3550,9 @@
     pTraining: '', pStation: '',        // Filter im Personal-Tab
   };
   const PERS_KEY = 'lst-persons';
+  const stationPersonalsAt = new Map();
+  const stationPersonalsPending = new Map();
+  const stationPersonalsFailed = new Set();
   const PERS_MAX_AGE = 60 * 60 * 1000;   // nach 1 Stunde automatisch neu einlesen, wenn gebraucht
 
   const personStatus = st => /unterricht|lehrgang|ausbildung|schule/i.test(st) ? 'school'
@@ -3475,11 +3574,15 @@
     if (!c || !Array.isArray(c.persons)) return;
     bld.persons = c.persons;
     bld.courses = c.courses || [];
-    bld.personalsAt = c.v === 2 ? c.at || 0 : 0;   // ältere Fassung: Ausbildungen neu einlesen
+    bld.personalsAt = c.v >= 2 ? c.at || 0 : 0;
+    const dates = c.v >= 3 ? c.stations || [] : [...new Set(c.persons.map(p => p.bid))].map(id => [id, bld.personalsAt]);
+    dates.forEach(([id, at]) => stationPersonalsAt.set(Number(id), at));
     rebuildPersonals();
   })();
-  function ensurePersons() {
-    if (!bld.loadingPers && (!bld.personalsAt || Date.now() - bld.personalsAt > PERS_MAX_AGE)) loadPersonals();
+  function savePersonals() {
+    safeSet(PERS_KEY, JSON.stringify({
+      v: 3, at: bld.personalsAt, stations: [...stationPersonalsAt], persons: bld.persons, courses: bld.courses,
+    }));
   }
 
   function normTraining(s) { return String(s || '').toLowerCase().replace(/lehrgang|ausbildung|fortbildung|schulung|[\s\-()]/g, ''); }
@@ -3548,40 +3651,74 @@
     const names = text.split(',').map(x => x.trim()).filter(Boolean);
     return full.length ? names.filter(n => !/^(FGr|Tr|FZ)\s/.test(n) && !full.includes(n)).concat(full) : names;
   }
-  async function loadPersonals() {
+  function loadStationPersonal(id, force = false, batch = false) {
+    id = Number(id);
+    const building = state.buildings.find(b => b.id === id && b.personal_count > 0);
+    if (!building) return Promise.resolve(false);
+    if (stationPersonalsPending.has(id)) return stationPersonalsPending.get(id);
+    if (!force && Date.now() - (stationPersonalsAt.get(id) || 0) < PERS_MAX_AGE) return Promise.resolve(true);
+    stationPersonalsFailed.delete(id);
+    const request = fetchStationPersonal(id).then(persons => {
+      bld.persons = bld.persons.filter(p => p.bid !== id).concat(persons);
+      stationPersonalsAt.set(id, Date.now());
+      if (!batch) {
+        rebuildPersonals();
+        savePersonals();
+      }
+      return true;
+    }).catch(err => {
+      stationPersonalsFailed.add(id);
+      console.warn('[LSS] Personal der Wache konnte nicht geladen werden', id, err);
+      return false;
+    }).finally(() => {
+      stationPersonalsPending.delete(id);
+      if (!batch || bld.tab === 'personal' && Number(bld.pStation) === id) renderBuildingsView();
+    });
+    stationPersonalsPending.set(id, request);
+    return request;
+  }
+
+  async function fetchStationPersonal(id) {
+    const response = await fetch('/buildings/' + id + '/personals', { credentials: 'same-origin', signal: AbortSignal.timeout?.(20000) });
+    if (!response.ok) throw new Error('HTTP ' + response.status);
+    const doc = new DOMParser().parseFromString(await response.text(), 'text/html');
+    if (!doc.querySelector('table')) throw new Error('Personalliste fehlt');
+    const vehicleIds = new Map();
+    state.vehicles.forEach((v, vid) => {
+      if (v.building === id && !vehicleIds.has(v.caption)) vehicleIds.set(v.caption, vid);
+    });
+    const text = el => el.textContent.replace(/\s+/g, ' ').trim();
+    return [...doc.querySelectorAll('table tbody tr')].flatMap(row => {
+      const td = row.querySelectorAll('td');
+      if (td.length < 5) return [];
+      const fixed = text(td[3]);
+      const link = td[3].querySelector('a[href*="/vehicles/"]');
+      const fixedId = Number(link?.getAttribute('href').match(/\/vehicles\/(\d+)/)?.[1]) || (fixed && vehicleIds.get(fixed)) || null;
+      return [{ name: text(td[1]), bid: id, fixed, fixedId, status: text(td[4]),
+        trainings: rowTrainings(row, text(td[2])), pid: row.innerHTML.match(/\/personals\/(\d+)/)?.[1] || '' }];
+    });
+  }
+
+  async function loadPersonals(force = false) {
     if (bld.loadingPers) return;
     bld.loadingPers = true;
     const list = state.buildings.filter(b => b.personal_count > 0);
-    let i = 0;
-    let persons = bld.persons.slice();
+    let complete = true;
     try {
-      for (const b of list) {
-        i++;
-        bld.progress = `Lade Personal … ${i}/${list.length}`;
-        if (bld.tab !== 'gebaeude') renderBuildingsView();
-        const html = await fetch(`/buildings/${b.id}/personals`, { credentials: 'same-origin' }).then(r => r.text());
-        const d = new DOMParser().parseFromString(html, 'text/html');
-        const txt = el => el ? el.textContent.replace(/\s+/g, ' ').trim() : '';
-        persons = persons.filter(p => p.bid !== b.id);
-        d.querySelectorAll('table tbody tr').forEach(tr => {
-          const td = tr.querySelectorAll('td');
-          if (td.length < 5) return;
-          const fixed = txt(td[3]);
-          const vLink = td[3].querySelector('a[href*="/vehicles/"]');
-          let fixedId = vLink ? Number((vLink.getAttribute('href').match(/\/vehicles\/(\d+)/) || [])[1]) || null : null;
-          if (!fixedId && fixed) state.vehicles.forEach((v, id) => { if (!fixedId && v.building === b.id && v.caption === fixed) fixedId = id; });
-          persons.push({
-            name: txt(td[1]), bid: b.id, fixed, fixedId, status: txt(td[4]),
-            trainings: rowTrainings(tr, txt(td[2])), pid: (tr.innerHTML.match(/\/personals\/(\d+)/) || [])[1] || '',
-          });
-        });
-        await new Promise(r => setTimeout(r, 150));
+      for (const [index, building] of list.entries()) {
+        bld.progress = 'Lade Personal … ' + (index + 1) + '/' + list.length;
+        const needsFetch = force || Date.now() - (stationPersonalsAt.get(building.id) || 0) >= PERS_MAX_AGE;
+        if (needsFetch) renderBuildingsView();
+        if (!await loadStationPersonal(building.id, force, true)) complete = false;
+        if (needsFetch) await new Promise(resolve => setTimeout(resolve, 150));
       }
-      bld.persons = persons;
-      bld.personalsAt = Date.now();
+      const activeIds = new Set(list.map(b => b.id));
+      bld.persons = bld.persons.filter(p => activeIds.has(p.bid));
+      for (const id of stationPersonalsAt.keys()) if (!activeIds.has(id)) stationPersonalsAt.delete(id);
+      bld.personalsAt = complete ? Date.now() : 0;
       rebuildPersonals();
-      await loadCourses();
-      safeSet(PERS_KEY, JSON.stringify({ v: 2, at: bld.personalsAt, persons: bld.persons, courses: bld.courses }));
+      await loadCourses(force);
+      savePersonals();
     } catch (err) {
       console.warn('[LSS-Leitstelle] Personal konnte nicht geladen werden', err);
     } finally {
@@ -3592,19 +3729,28 @@
   }
 
   // Lehrgänge der eigenen Schulen mit Dauer (für die Ausbildungs-Empfehlung)
-  async function loadCourses() {
+  let coursesAt = 0;
+  async function loadCourses(force) {
+    if (!force && Date.now() - coursesAt < PERS_MAX_AGE) return;
     const out = [];
+    let complete = true;
     for (const s of state.buildings.filter(b => SCHOOL_TYPES.has(b.building_type))) {
       try {
-        const d = new DOMParser().parseFromString(await fetch('/buildings/' + s.id, { credentials: 'same-origin' }).then(r => r.text()), 'text/html');
+        const response = await fetch('/buildings/' + s.id, { credentials: 'same-origin', signal: AbortSignal.timeout?.(20000) });
+        if (!response.ok) throw new Error('HTTP ' + response.status);
+        const d = new DOMParser().parseFromString(await response.text(), 'text/html');
         d.querySelectorAll('select[name="education_select"] option').forEach(o => {
           const m = o.textContent.trim().match(/^(.+?)\s*\((\d+)\s*Tag/);
           if (o.value && m) out.push({ name: m[1].trim(), key: o.value.split(':')[0], days: Number(m[2]), schoolId: s.id, school: String(s.caption).trim() });
         });
-      } catch (_) { /* Schule nicht lesbar – egal */ }
+      } catch (_) {
+        complete = false;
+        out.push(...bld.courses.filter(course => course.schoolId === s.id));
+      }
       await new Promise(r => setTimeout(r, 150));
     }
-    if (out.length) bld.courses = out;
+    bld.courses = out;
+    if (complete) coursesAt = Date.now();
   }
   const courseFor = t => bld.courses.find(c => sameTraining(c.name, t)) || null;
 
@@ -3642,7 +3788,7 @@
     await loadBuildings(true);
     await loadVehicleMeta(false);
     renderBuildingsView();
-    if (['lehrgaenge', 'personal', 'ausbau'].includes(bld.tab)) ensurePersons();
+    if (bld.tab === 'personal' && bld.pStation) loadStationPersonal(bld.pStation);
     if (bld.tab === 'ausbau') loadCredits();
   }
 
@@ -3764,7 +3910,7 @@
         : (r.hiring === 'auto' ? 'auto' : (r.persMissing ? '<span class="lst-warn">aus</span>' : '<span class="lst-muted">aus</span>'));
       return `<tr>
         <td><span class="lst-b-type" style="background:${r.color}">${r.type}</span><span class="lst-b-name" data-lst-bopen="${r.b.id}" title="Gebäude öffnen">${esc(String(r.b.caption).trim())}</span></td>
-        <td class="lst-num">${r.b.level}</td><td class="lst-num">${slots}</td><td class="lst-num">${pers}</td><td>${hire}</td>
+        <td class="lst-num">${r.b.level}</td><td class="lst-num">${slots}</td><td class="lst-num">${pers}${r.ist ? ` <button type="button" data-lst-station-personal="${r.b.id}" title="Personal dieser Wache anzeigen">Personal</button>` : ''}</td><td>${hire}</td>
         <td>${chips || '<span class="lst-muted">–</span>'}</td><td><small>${esc(r.ext) || '<span class="lst-muted">–</span>'}</small></td></tr>`;
     }).join('');
     return tiles + `<div class="lst-b-body"><table><thead><tr>${th('name', 'Gebäude')}${th('level', 'Stufe')}${th('slots', 'Stellplätze')}
@@ -3780,7 +3926,7 @@
     return [...set].sort((a, c) => a.localeCompare(c, 'de'));
   }
   function personalFilters() {
-    const stations = [...new Set(bld.persons.map(p => p.bid))].map(id => ({ id, n: bName(id) })).sort((a, c) => a.n.localeCompare(c.n, 'de'));
+    const stations = state.buildings.filter(b => b.personal_count > 0).map(b => ({ id: b.id, n: bName(b.id) })).sort((a, c) => a.n.localeCompare(c.n, 'de'));
     return `<select id="lst-p-training" title="Lehrgang"><option value="">Alle Lehrgänge</option>${allTrainings().map(t =>
         `<option${t === bld.pTraining ? ' selected' : ''}>${esc(t)}</option>`).join('')}<option value="__none"${bld.pTraining === '__none' ? ' selected' : ''}>– ohne Lehrgang –</option></select>
       <select id="lst-p-station" title="Wache"><option value="">Alle Wachen</option>${stations.map(x =>
@@ -3971,9 +4117,15 @@
   }
 
   function renderPersonalTab() {
-    if (!bld.personalsAt) {
-      return `<div class="lst-b-body"><p>${bld.loadingPers ? esc(bld.progress) : 'Für die Personalsuche wird das Personal aller Wachen einmal eingelesen (ca. 10–15 Sekunden).'}</p>
-        ${bld.loadingPers ? '' : '<button type="button" data-lst-bpers="1">Personal jetzt einlesen</button>'}</div>`;
+    const station = Number(bld.pStation);
+    const loadedAt = station ? stationPersonalsAt.get(station) : bld.personalsAt;
+    const loading = station ? stationPersonalsPending.has(station) : bld.loadingPers;
+    if (!loadedAt) {
+      const hint = station ? (loading ? 'Lade Personal der Wache …' :
+        stationPersonalsFailed.has(station) ? 'Personal konnte nicht geladen werden.' : 'Personal dieser Wache einlesen.') :
+        (loading ? bld.progress : stationPersonalsFailed.size ? 'Nicht alle Wachen konnten geladen werden. Bereits geladene Wachen kannst du einzeln anzeigen.' : 'Wähle eine Wache oder lade das Personal aller Wachen für die Gesamtsuche.');
+      return `<div class="lst-b-body"><p>${esc(hint)}</p>
+        ${loading ? '' : '<button type="button" data-lst-bpers="1">' + (station ? 'Personal der Wache laden' : 'Personal aller Wachen laden') + '</button>'}</div>`;
     }
     const q = bld.search.toLowerCase();
     let list = bld.persons;
@@ -3993,12 +4145,12 @@
         <td>${p.fixed ? esc(p.fixed) + (v ? ` <small class="lst-muted">S${v.fms}</small>` : '') : '<span class="lst-muted">–</span>'}</td>
         <td class="${st === 'free' ? 'lst-ok' : st === 'school' ? 'lst-muted' : ''}">${esc(STATUS_TXT[st])}<br><small class="lst-muted">${esc(p.status)}</small></td></tr>`;
     }).join('');
-    const age = Math.round((Date.now() - bld.personalsAt) / 60000);
+    const age = Math.round((Date.now() - loadedAt) / 60000);
     return `<div class="lst-b-tiles">
         <div class="lst-b-tile"><b>${list.length}</b><small>Treffer von ${bld.persons.length} Personen</small></div>
         <div class="lst-b-tile"><b>${list.filter(p => personStatus(p.status) === 'free').length}</b><small>davon verfügbar</small></div>
         <div class="lst-b-tile"><b>${age} min</b><small>seit dem Einlesen · <a data-lst-bpers="1">neu einlesen</a></small></div></div>
-      <div class="lst-b-body">${crewCheckHtml()}${reco}
+      <div class="lst-b-body">${station ? '' : crewCheckHtml() + reco}
         <table><thead><tr><th class="lst-nosort">Name</th><th class="lst-nosort">Wache</th><th class="lst-nosort">Lehrgänge</th>
           <th class="lst-nosort">Fest auf Fahrzeug</th><th class="lst-nosort">Status</th></tr></thead>
         <tbody>${rows || '<tr><td colspan="5">Keine Treffer.</td></tr>'}</tbody></table>
@@ -4175,13 +4327,13 @@
   }
 
   bldView.addEventListener('click', e => {
-    const t = e.target.closest('[data-lst-btab],[data-lst-bfilter],[data-lst-bsort],[data-lst-bopen],[data-lst-breload],[data-lst-bpers],[data-lst-market]');
+    const t = e.target.closest('[data-lst-btab],[data-lst-bfilter],[data-lst-bsort],[data-lst-bopen],[data-lst-breload],[data-lst-bpers],[data-lst-market],[data-lst-station-personal]');
     if (!t) return;
     e.preventDefault();
     if (t.dataset.lstBtab) {
       bld.tab = t.dataset.lstBtab;
       renderBuildingsView();
-      if (['lehrgaenge', 'personal', 'ausbau'].includes(bld.tab)) ensurePersons();
+      if (bld.tab === 'personal' && bld.pStation) loadStationPersonal(bld.pStation);
       if (bld.tab === 'ausbau') { loadCredits(); loadVehicles(); }
     } else if (t.dataset.lstBfilter) { bld.filter = t.dataset.lstBfilter; renderBuildingsView(); }
     else if (t.dataset.lstBsort) {
@@ -4198,16 +4350,31 @@
       Promise.all([loadBuildings(true), loadVehicles(), loadVehicleMeta(true)]).finally(() => {
         bld.reloading = false;
         renderBuildingsView();
-        if (bld.tab !== 'gebaeude') loadPersonals();
+        if (bld.tab === 'personal' && bld.pStation) loadStationPersonal(bld.pStation, true);
       });
-    } else if (t.dataset.lstBpers) { loadPersonals(); }
+    } else if (t.dataset.lstBpers) {
+      if (bld.tab === 'personal' && bld.pStation) {
+        loadStationPersonal(bld.pStation, stationPersonalsAt.has(Number(bld.pStation)));
+        renderBuildingsView();
+      } else loadPersonals(!!bld.personalsAt);
+    } else if (t.dataset.lstStationPersonal) {
+      bld.tab = 'personal';
+      bld.pStation = t.dataset.lstStationPersonal;
+      bld.search = '';
+      loadStationPersonal(bld.pStation);
+      renderBuildingsView();
+    }
   });
   bldView.addEventListener('input', e => {
     if (e.target.id === 'lst-b-search') { bld.search = e.target.value; renderBuildingsView(); }
   });
   bldView.addEventListener('change', e => {
     if (e.target.id === 'lst-p-training') { bld.pTraining = e.target.value; renderBuildingsView(); }
-    else if (e.target.id === 'lst-p-station') { bld.pStation = e.target.value; renderBuildingsView(); }
+    else if (e.target.id === 'lst-p-station') {
+      bld.pStation = e.target.value;
+      if (bld.pStation) loadStationPersonal(bld.pStation);
+      renderBuildingsView();
+    }
   });
 
   const scheduleBldRender = throttleRaf(renderBuildingsView);
@@ -4313,10 +4480,20 @@
   }
 
   let sweepPending = false;
-  function scheduleSweep() {
-    if (sweepPending) return;
+  let fullSweepPending = false;
+  const dirtyMissions = new Set();
+  function scheduleSweep(ids) {
+    if (ids) ids.forEach(id => dirtyMissions.add(id));
+    else fullSweepPending = true;
+    if (sweepPending || (!fullSweepPending && !dirtyMissions.size)) return;
     sweepPending = true;
-    requestAnimationFrame(() => { sweepPending = false; sweepMissionList(); });
+    requestAnimationFrame(() => {
+      const full = fullSweepPending;
+      const entries = [...dirtyMissions].map(id => document.getElementById('mission_' + id)).filter(Boolean);
+      fullSweepPending = sweepPending = false;
+      dirtyMissions.clear();
+      if (full || entries.length) sweepMissionList(full ? null : entries);
+    });
   }
 
   let vehicleReloadTimer = null;
@@ -4351,21 +4528,26 @@
     ownOpen = now;
   }
 
-  function sweepMissionList() {
-    trackDone();
+  let lastFullSweep = 0;
+  function sweepMissionList(entries = null) {
+    const started = diagnosticsOn ? performance.now() : 0;
+    if (!entries) {
+      lastFullSweep = Date.now();
+      trackDone();
+      renderCounts(true);
+    }
     const sprechMissions = new Set(state.sprech.values());
-    buildMissionIndex();
-    if (enrouteOpen.size) {
+    if (!entries && enrouteOpen.size) {
       enrouteOpen.forEach((_, mid) => { if (!document.getElementById('mission_' + mid)) enrouteOpen.delete(mid); });
     }
-    if (entryOpen.size) {
+    if (!entries && entryOpen.size) {
       entryOpen.forEach((_, mid) => { if (!document.getElementById('mission_' + mid)) entryOpen.delete(mid); });
     }
-    document.querySelectorAll('.missionSideBarEntry').forEach(entry => {
+    (entries || document.querySelectorAll('.missionSideBarEntry')).forEach(entry => {
       enhanceEntry(entry);
-      prioritize(entry, sprechMissions);
       const id = entry.getAttribute('mission_id');
       checkPlanned(entry, id);
+      prioritize(entry, sprechMissions);
       renderEnroute(entry, id);
       applyOpenFilter(entry, id, sprechMissions);
       if (!id || seenMissions.has(id)) return;
@@ -4373,13 +4555,14 @@
       if (!listReady) return;
       // Neuer Einsatz
       entry.classList.add('lst-new');
-      setTimeout(() => entry.classList.remove('lst-new'), CFG.newMissionFlashMs);
+      setTimeout(() => { entry.classList.remove('lst-new'); scheduleSweep([id]); }, CFG.newMissionFlashMs);
       const list = entry.closest('[id^="mission_list"]');
       const kind = list && LIST_SOUND[list.id];
       if (kind) notify(kind, { title: kind === 'notfall' ? 'Neuer Einsatz' : (kind === 'ktp' ? 'Neuer Krankentransport' : 'Neuer Verbandseinsatz'), body: missionCaption(id), missionId: id });
       if (list && list.id === 'mission_list') appStat('new');
     });
     updateOpenFilterBar();
+    if (diagnosticsOn) recordDiagnostic(entries ? 'partial' : 'full', performance.now() - started);
   }
 
   // ---------------------------------------------------------------------------
@@ -4389,6 +4572,7 @@
   // ---------------------------------------------------------------------------
   const OPEN_FILTER_KEY = 'lst-onlyopen';
   let onlyOpen = safeGet(OPEN_FILTER_KEY) !== '0';
+  let onlyReinforcements = safeGet('lst-only-reinforcements') === '1';
   let hiddenCount = 0;
   function needsAction(entry, id, sprechMissions) {
     if (entry.querySelector('.mission_panel_red, [class*="mission_panel_red"]')) return true;
@@ -4401,30 +4585,36 @@
     return false;
   }
   function applyOpenFilter(entry, id, sprechMissions) {
-    const hide = onlyOpen && !needsAction(entry, id, sprechMissions);
+    const hide = onlyReinforcements ? !entry.classList.contains('lst-missing') : onlyOpen && !needsAction(entry, id, sprechMissions);
     entry.classList.toggle('lst-hidden-done', hide);
   }
   function updateOpenFilterBar() {
     const body = document.getElementById('missions-panel-body');
     if (!body) return;
-    hiddenCount = document.querySelectorAll(LIVE_ENTRY + '.lst-hidden-done').length;
+    hiddenCount = onlyOpen || onlyReinforcements ? body.querySelectorAll(LIVE_ENTRY + '.lst-hidden-done').length : 0;
     let bar = document.getElementById('lst-openfilter');
     if (!bar) {
       bar = document.createElement('div');
       bar.id = 'lst-openfilter';
       body.insertBefore(bar, body.firstChild);
     }
-    const html = `<button type="button" data-lst-onlyopen="1" class="${onlyOpen ? 'lst-on' : ''}"
-      title="Nur Einsätze zeigen, bei denen etwas zu tun ist (rot, FEHLT, Patient fordert etwas, Sprechwunsch)">${onlyOpen ? '☑' : '☐'} Nur offene</button>
-      ${onlyOpen && hiddenCount ? `<span data-lst-onlyopen="1" title="Klick: wieder alle zeigen">${hiddenCount} ausgeblendet</span>` : ''}`;
+    const html = `<button type="button" data-lst-onlyopen="1" class="${onlyOpen && !onlyReinforcements ? 'lst-on' : ''}" aria-pressed="${onlyOpen && !onlyReinforcements}"
+      title="Nur Einsätze zeigen, bei denen etwas zu tun ist (rot, FEHLT, Patient fordert etwas, Sprechwunsch)">${onlyOpen && !onlyReinforcements ? '☑' : '☐'} Nur offene</button>
+      <button type="button" data-lst-reinforcements class="${onlyReinforcements ? 'lst-on' : ''}" aria-pressed="${onlyReinforcements}" title="Zeigt Einsätze, bei denen das Spiel fehlende Mittel meldet">Nachforderung offen</button>
+      ${(onlyOpen || onlyReinforcements) && hiddenCount ? `<span data-lst-onlyopen="1" title="Klick: wieder alle zeigen">${hiddenCount} ausgeblendet</span>` : ''}`;
     if (bar.__lstHtml !== html) { bar.innerHTML = html; bar.__lstHtml = html; }
   }
   document.addEventListener('click', e => {
-    const t = e.target.closest && e.target.closest('[data-lst-onlyopen]');
+    const t = e.target.closest && e.target.closest('[data-lst-onlyopen],[data-lst-reinforcements]');
     if (!t) return;
     e.preventDefault(); e.stopPropagation();
-    onlyOpen = !onlyOpen;
+    if (t.hasAttribute('data-lst-reinforcements')) onlyReinforcements = !onlyReinforcements;
+    else {
+      onlyOpen = t.tagName !== 'SPAN' && (onlyReinforcements || !onlyOpen);
+      onlyReinforcements = false;
+    }
     safeSet(OPEN_FILTER_KEY, onlyOpen ? '1' : '0');
+    safeSet('lst-only-reinforcements', onlyReinforcements ? '1' : '0');
     sweepMissionList();
   }, true);
 
@@ -4463,20 +4653,32 @@
   // Fahrzeuge einmal pro Durchlauf nach Einsatz gruppieren (statt je Einsatz alle Fahrzeuge zu durchsuchen)
   let missionIndex = null;
   function buildMissionIndex() {
-    const idx = new Map();
-    state.vehicles.forEach((v, vid) => {
-      if (!v.mission || (v.fms !== 3 && v.fms !== 4)) return;
-      let e = idx.get(v.mission);
-      if (!e) { e = { drive: [], scene: [] }; idx.set(v.mission, e); }
-      if (v.fms === 3) e.drive.push({ vid: String(vid), type: v.type, caption: v.caption, arrive: 0 });
-      else e.scene.push(vid);
-    });
-    missionIndex = idx;
-    return idx;
+    missionIndex = new Map();
+    state.vehicles.forEach((v, vid) => updateMissionIndex(vid, null, v));
+    return missionIndex;
+  }
+  function updateMissionIndex(vid, previousMission, v) {
+    if (!missionIndex) return;
+    if (previousMission) {
+      const entry = missionIndex.get(previousMission);
+      if (entry) {
+        entry.drive.delete(vid);
+        entry.scene.delete(vid);
+        if (!entry.drive.size && !entry.scene.size) missionIndex.delete(previousMission);
+      }
+    }
+    if (!v?.mission || (v.fms !== 3 && v.fms !== 4)) return;
+    let entry = missionIndex.get(v.mission);
+    if (!entry) {
+      entry = { drive: new Map(), scene: new Set() };
+      missionIndex.set(v.mission, entry);
+    }
+    if (v.fms === 3) entry.drive.set(vid, { vid: String(vid), type: v.type, caption: v.caption, arrive: 0 });
+    else entry.scene.add(vid);
   }
   function ownAtMission(id) {
     const e = (missionIndex || buildMissionIndex()).get(id);
-    return e ? { drive: e.drive.slice(), scene: e.scene.slice() } : { drive: [], scene: [] };
+    return e ? { drive: [...e.drive.values()], scene: [...e.scene] } : { drive: [], scene: [] };
   }
 
   function parseMissingVehicles(txt) {
@@ -4537,7 +4739,7 @@
               later: fms !== 3, from: from ? from.textContent.replace(/\s+/g, ' ').trim().split('Diesen Einsatz')[0].trim() : '' };
           }).filter(Boolean);
           enrouteCache.set(id, { sig, at: Date.now(), list });
-          scheduleSweep();
+          scheduleSweep([id]);
         } else {
           enrouteCache.set(id, { sig, at: Date.now(), list: null });
         }
@@ -4647,14 +4849,31 @@
 
   const missionsBody = document.getElementById('missions-panel-body');
   if (missionsBody) {
-    const onListChange = throttleRaf(() => { sweepMissionList(); trackMissions(); renderCounts(); });
-    new MutationObserver(onListChange).observe(missionsBody, { childList: true, subtree: true, characterData: true });
-    // Einsatz beendet (oder doch wieder offen): Zähler sofort nachziehen
-    const gone = c => /(^|\s)mission_deleted(\s|$)/.test(c || '');
-    new MutationObserver(muts => {
-      if (muts.some(m => gone(m.oldValue) !== gone(m.target.getAttribute('class')) ||
-        [m.oldValue, m.target.className].some(c => typeof c === 'string' && /mission_panel_|alert-(danger|warning)/.test(c)))) onListChange();
-    }).observe(missionsBody, { attributes: true, attributeFilter: ['class'], attributeOldValue: true, subtree: true });
+    const updateListTotals = throttleRaf(() => { trackDone(); trackMissions(); renderCounts(true); });
+    const wrapper = '.lst-enroute,.lst-entry-toggle,.lst-credits,.lst-missing-badge,#lst-openfilter';
+    const gameClasses = value => String(value || '').split(/\s+/).filter(c => c && !c.startsWith('lst-')).join(' ');
+    new MutationObserver(records => {
+      const ids = new Set();
+      let structural = false;
+      for (const record of records) {
+        const node = record.target.nodeType === 1 ? record.target : record.target.parentElement;
+        if (!node || node.closest(wrapper)) continue;
+        if (record.type === 'attributes') {
+          if (record.attributeName === 'class' && gameClasses(record.oldValue) === gameClasses(node.getAttribute('class'))) continue;
+          if (record.attributeName === 'style' && !node.id.startsWith('mission_missing_')) continue;
+        }
+        if (record.type === 'childList' &&
+            [...record.addedNodes, ...record.removedNodes].every(child => child.nodeType === 1 && child.matches(wrapper))) continue;
+        const id = node.closest('.missionSideBarEntry')?.getAttribute('mission_id');
+        if (id) ids.add(id);
+        else if (record.type === 'childList') structural = true;
+      }
+      if (structural || ids.size) {
+        scheduleSweep(structural ? null : ids);
+        updateListTotals();
+      }
+    }).observe(missionsBody, { childList: true, subtree: true, characterData: true,
+      attributes: true, attributeFilter: ['class', 'style'], attributeOldValue: true });
   }
 
 
@@ -5201,7 +5420,7 @@
         await new Promise(res => setTimeout(res, 350));
       }
     }
-    safeSet(PERS_KEY, JSON.stringify({ v: 2, at: bld.personalsAt, persons: bld.persons, courses: bld.courses }));
+    savePersonals();
     return { ok, fail };
   }
 
@@ -5408,8 +5627,16 @@
       if (state.mode === 'handy') updateSprechBar();
       if (activeRadio) renderSwCol();
       updateStuckBtn();
-      // Zeitabhängige Einsatzmarkierungen ohne Netzwerkabfrage nachziehen.
-      sweepMissionList();
+      // Die Uhrzeit betrifft geplante Einsätze und sichtbare Anfahrten.
+      if (now - lastFullSweep >= 60000) sweepMissionList();
+      else {
+        const timed = new Set();
+        document.querySelectorAll('[id^="mission_overview_countdown_"], .lst-enroute').forEach(node => {
+          const entry = node.closest('.missionSideBarEntry');
+          if (entry && (!node.classList.contains('lst-enroute') || !entry.classList.contains('lst-collapsed'))) timed.add(entry);
+        });
+        if (timed.size) sweepMissionList(timed);
+      }
     }
     if (visible && now - Math.max(buildingsLoadedAt, lastBuildingCheck) >= CFG.buildingRefreshMs) {
       lastBuildingCheck = now;

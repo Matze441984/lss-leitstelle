@@ -113,7 +113,7 @@ test('Browserfenster teilen API-Antworten nur innerhalb desselben Spielkontos', 
     put: (key, value) => values.set(key, value),
   })};
   function tab(user_id) {
-    const ctx = {APP:null, window:{user_id,caches}, navigator:{locks}, caches, Response, AbortSignal,
+    const ctx = {APP:null, recordDiagnostic(){}, window:{user_id,caches}, navigator:{locks}, caches, Response, AbortSignal,
       fetch: async () => {
         requests++;
         if (rejectNext) { rejectNext = false; return {ok:false,status:503}; }
@@ -143,11 +143,88 @@ test('Windows teilt API-Antworten pro Sitzung und leert den Cache beim Kontowech
   const first = {fetch,cookies:{on:(_,fn)=>{cookieChanged=fn;}}};
   const second = {fetch,cookies:{on(){}}};
   const a = ctx.readGameApi(first,'credits',30000);
-  assert.equal(ctx.readGameApi(first,'credits',30000),a);
-  assert.equal((await a).data.credits_user_total,1);
+  const shared = ctx.readGameApi(first,'credits',30000);
+  assert.equal((await a).network,true);
+  assert.equal((await shared).network,false);
+  assert.equal((await shared).data.credits_user_total,1);
   assert.equal((await ctx.readGameApi(first,'credits',30000)).data.credits_user_total,1);
   assert.equal((await ctx.readGameApi(second,'credits',30000)).data.credits_user_total,2);
   cookieChanged(null,{domain:'.leitstellenspiel.de',name:'_session'});
   assert.equal((await ctx.readGameApi(first,'credits',30000)).data.credits_user_total,3);
   assert.throws(()=>ctx.readGameApi(first,'missions',0),/Unbekannter/);
+});
+
+test('Fahrzeugauswahl behält Rangfolge bei und prüft den aktuellen Checkbox-Status', () => {
+  function row(id, keys, dist, trailer = false) {
+    return {value:id, checked:false, disabled:false, isConnected:true, keys,
+      getAttribute: name => ({'data-distance':String(dist), trailer:trailer?'1':'0'})[name]};
+  }
+  const both = row(9,{water:1,crew:1},8);
+  const close = row(3,{water:1},2);
+  const trailer = row(7,{water:1},1,true);
+  const ctx = {attrsFromCheckbox: cb=>cb.keys, isItwCheckbox:()=>false};
+  vm.runInNewContext(section(script,'function vehicleCandidates','function ensureTractives'),ctx);
+  const find = ctx.vehicleCandidates({querySelectorAll:()=>[both,close,trailer]});
+  const keys = ['water','crew'];
+  const ids = list => Array.from(list, c=>c.cb.value);
+  assert.deepEqual(ids(find(keys)),[3,9,7]);
+  close.checked = true;
+  trailer.disabled = true;
+  assert.deepEqual(ids(find(keys)),[9]);
+  both.isConnected = false;
+  assert.deepEqual(ids(find(keys)),[]);
+});
+
+test('Funkstatus verschiebt ein Fahrzeug gezielt zwischen Einsätzen', () => {
+  const vehicle = {mission:'100',fms:3,type:2,caption:'LF'};
+  const ctx = {state:{vehicles:new Map([[10,vehicle]])}};
+  vm.runInNewContext(section(script,'let missionIndex = null;','function parseMissingVehicles'),ctx);
+  assert.equal(ctx.ownAtMission('100').drive[0].vid,'10');
+  vehicle.mission = '200';
+  vehicle.fms = 4;
+  ctx.updateMissionIndex(10,'100',vehicle);
+  assert.equal(ctx.ownAtMission('100').drive.length,0);
+  assert.equal(ctx.ownAtMission('200').scene[0],10);
+  vehicle.mission = null;
+  ctx.updateMissionIndex(10,'200',vehicle);
+  assert.equal(ctx.ownAtMission('200').scene.length,0);
+});
+
+test('Einzelwache lädt bedarfsgerecht, nutzt den Cache und behält Daten bei Fehlern', async () => {
+  let reads = 0, fail = false, finish;
+  const ctx = {
+    state:{buildings:[{id:1, personal_count:1},{id:2, personal_count:1}]},
+    bld:{persons:[{bid:2,name:'Bestehend'}],personalsAt:0,tab:'personal'},
+    stationPersonalsPending:new Map(), stationPersonalsAt:new Map(), stationPersonalsFailed:new Set(),
+    PERS_MAX_AGE:3600000, rebuildPersonals(){}, savePersonals(){}, renderBuildingsView(){},
+    fetchStationPersonal:id=>{ reads++; return new Promise((resolve,reject) => {
+      finish = () => fail ? reject(Error('503')) : resolve([{bid:id,name:'Neu'}]);
+    }); },
+  };
+  vm.runInNewContext(section(script,'function loadStationPersonal','async function fetchStationPersonal'),ctx);
+  const first = ctx.loadStationPersonal('1');
+  assert.equal(ctx.loadStationPersonal(1),first);
+  finish();
+  assert.equal(await first,true);
+  assert.equal(await ctx.loadStationPersonal(1),true);
+  assert.equal(reads,1);
+  assert.equal(ctx.bld.personalsAt,0);
+  assert.deepEqual(Array.from(ctx.bld.persons,p=>p.bid),[2,1]);
+  fail = true;
+  const retry = ctx.loadStationPersonal(1,true);
+  finish();
+  assert.equal(await retry,false);
+  assert.equal(ctx.bld.persons[1].name,'Neu');
+});
+
+test('Nachforderungsfilter benutzt die Spielmeldung auch bei eingeklappten Einsätzen', () => {
+  const ctx = { onlyOpen:false, onlyReinforcements:true, needsAction:()=>true };
+  vm.runInNewContext(section(script,'function applyOpenFilter','function updateOpenFilterBar'),ctx);
+  const classes = new Set(['lst-collapsed','lst-missing']);
+  const entry = {classList:{contains:c=>classes.has(c),toggle(c,b){if(b)classes.add(c);else classes.delete(c);}}};
+  ctx.applyOpenFilter(entry,'10',new Set());
+  assert.equal(classes.has('lst-hidden-done'),false);
+  classes.delete('lst-missing');
+  ctx.applyOpenFilter(entry,'10',new Set());
+  assert.equal(classes.has('lst-hidden-done'),true);
 });
