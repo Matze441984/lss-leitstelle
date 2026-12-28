@@ -228,3 +228,71 @@ test('Nachforderungsfilter benutzt die Spielmeldung auch bei eingeklappten Eins�
   ctx.applyOpenFilter(entry,'10',new Set());
   assert.equal(classes.has('lst-hidden-done'),true);
 });
+
+test('Statusleiste zeigt Fahrzeugstatus und freie Fahrzeuge, ohne unverändertes HTML neu zu schreiben', () => {
+  const counts = {}, statusBar = {};
+  let writes = 0;
+  Object.defineProperty(statusBar,'innerHTML',{set(html){writes++; this.html = html;}});
+  const ctx = {statusBar, APP:null, state:{vehicles:new Map([[1,{fms:2,type:4}],[2,{fms:5,type:4}]])},
+    document:{getElementById:()=>counts}, countMissions:()=>3,
+    MISSION_LISTS:{Notfall:['list']}, OWN_LISTS:[], FMS:{2:{text:'Wache'},5:{text:'Sprechwunsch'}},
+    FREE_COUNTERS:[{types:[4],label:'Testfahrzeug'}], hospitalHtml:()=>'', updateTabBadges(){}};
+  vm.runInNewContext(section(script,'let missionTotals;','// ---------- Wachenübersicht'),ctx);
+  ctx.renderCounts(true);
+  assert.match(counts.innerHTML,/Sprechw\.<b>1<\/b>/);
+  assert.match(statusBar.html,/Testfahrzeug frei.*1\/2/);
+  ctx.renderCounts();
+  assert.equal(writes,1);
+});
+
+test('Filterklick schaltet sofort zwischen offenen Einsätzen, Nachforderungen und allen um', () => {
+  let click, updates = 0;
+  function entry(id, initial) {
+    const classes = new Set(initial);
+    return {getAttribute:()=>id,querySelector:()=>null,querySelectorAll:()=>[],
+      classList:{contains:c=>classes.has(c),toggle(c,active){if(active)classes.add(c);else classes.delete(c);}}};
+  }
+  const done = entry('1',[]), due = entry('2',['lst-missing']), radio = entry('3',[]);
+  function clickFilter(attr) {
+    click({target:{closest:()=>({hasAttribute:name=>name===attr})},preventDefault(){},stopPropagation(){}});
+  }
+  const ctx = {safeSet(){},safeGet:()=> '0',state:{sprech:new Map([[40,'3']])},
+    document:{addEventListener:(_,handler)=>{click=handler;},querySelectorAll:()=>[done,due,radio]}};
+  const source = section(script,'const OPEN_FILTER_KEY','// ---------------------------------------------------------------------------\n  // Anfahrt');
+  vm.runInNewContext(source.replace(section(source,'function updateOpenFilterBar','function setMissionFilter'),'function updateOpenFilterBar() { tick(); }\n'),{...ctx,tick:()=>{updates++;}});
+  const hidden = () => [done,due,radio].map(e=>e.classList.contains('lst-hidden-done'));
+  clickFilter('data-lst-onlyopen');
+  assert.deepEqual(hidden(),[true,false,false]);
+  clickFilter('data-lst-reinforcements');
+  assert.deepEqual(hidden(),[true,false,true]);
+  clickFilter('data-lst-onlyopen');
+  assert.deepEqual(hidden(),[true,false,false]);
+  clickFilter('data-lst-onlyopen');
+  assert.deepEqual(hidden(),[false,false,false]);
+  assert.equal(updates,4);
+});
+
+test('Tickende Countdowns lösen weder Listen-Sweep noch Neuberechnung der Zähler aus', () => {
+  let callback, updates = 0, stats = 0;
+  const sweeps = [];
+  const ctx = {document:{getElementById:()=>({})},
+    MutationObserver:class {constructor(fn){callback=fn;} observe(){}}, scheduleSweep:v=>sweeps.push(v?[...v]:null),
+    throttleRaf:fn=>fn, trackDone(){}, trackMissions:()=>{stats++;}, renderCounts:()=>{updates++;}};
+  vm.runInNewContext(section(script,'const missionsBody =','// v1.9 – Wartezeit'),ctx);
+  function node(countdown, id='2') {
+    return {nodeType:1,id,getAttribute:()=> 'mission_deleted',closest(selector) {
+      if (selector.includes('timeleft')) return countdown ? this : null;
+      if (selector === '.missionSideBarEntry') return {getAttribute:()=>id};
+      return null;
+    }};
+  }
+  callback([{type:'characterData',target:{nodeType:3,parentElement:node(true)}}]);
+  assert.deepEqual(sweeps,[]);
+  assert.equal(updates,0);
+  callback([{type:'characterData',target:{nodeType:3,parentElement:node(false)}}]);
+  assert.deepEqual(sweeps,[['2']]);
+  assert.equal(updates,0);
+  callback([{type:'attributes',attributeName:'class',oldValue:'',target:node(false)}]);
+  assert.equal(updates,1);
+  assert.equal(stats,1);
+});

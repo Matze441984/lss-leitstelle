@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         LSS Leitstellenansicht
 // @namespace    https://eihsing360.de/lss
-// @version      1.33.0
+// @version      1.33.1
 // @description  Leitstellenspiel.de als Leitstelle: zwei Fenster (#dispo + #karte), ein Bildschirm (#einzel) oder Handy (#handy), Gebäude-/Lehrgangsübersicht (#gebaeude). Einsatzhelfer mit Engpass-Warnung, KH-Betten, Fahrzeug-Benennung, Töne, zwei Designs.
 // @author       Matze
 // @match        https://www.leitstellenspiel.de/
@@ -28,7 +28,7 @@
   // Skript eine neuere Fassung von GitHub, merkt sie sich und startet sie beim nächsten Laden statt der eingebauten.
   // Rückfall: stürzt die neue Fassung ab, wird sie übersprungen und die eingebaute läuft.
   // ===========================================================================
-  const SELF_VERSION = '1.33.0';   // muss mit @version oben übereinstimmen
+  const SELF_VERSION = '1.33.1';   // muss mit @version oben übereinstimmen
   const UPD = { code: 'lst-upd-code', ver: 'lst-upd-ver', fail: 'lst-upd-fail', bad: 'lst-upd-bad',
     url: 'https://raw.githubusercontent.com/Matze441984/lss-leitstelle/main/lss-leitstelle.user.js' };
   function lsGet(k) { try { return localStorage.getItem(k); } catch (_) { return null; } }
@@ -3325,8 +3325,16 @@
   function renderCounts(refreshMissions = false) {
     if (refreshMissions === true || !missionTotals) missionTotals = collectMissionTotals();
     const { missions, sum } = missionTotals;
-    let s5 = 0;
-    for (const v of state.vehicles.values()) if (v.fms === 5) s5++;
+    const byFms = {};
+    const byType = new Map();
+    for (const v of state.vehicles.values()) {
+      byFms[v.fms] = (byFms[v.fms] || 0) + 1;
+      let group = byType.get(v.type);
+      if (!group) byType.set(v.type, group = { total: 0, avail: 0 });
+      group.total++;
+      if (v.fms === 1 || v.fms === 2) group.avail++;
+    }
+    const s5 = byFms[5] || 0;
     const countsHtml =
       missions.map(m => `<span class="lst-cnt">${m.label}<b>${m.n}</b></span>`).join(' &nbsp; ') +
       ` &nbsp; <span class="lst-cnt lst-s5${s5 ? ' lst-alert' : ''}" style="cursor:pointer;${s5 ? 'color:#ff5252' : ''}" title="Klick: Sprechwünsche gesammelt abarbeiten">Sprechw.<b>${s5}</b></span>` +
@@ -3342,13 +3350,16 @@
 
     const free = FREE_COUNTERS.map(c => {
       let total = 0, avail = 0;
-      state.vehicles.forEach(v => {
-        if (c.types.includes(v.type)) { total++; if (v.fms === 1 || v.fms === 2) avail++; }
-      });
+      for (const type of c.types) {
+        const group = byType.get(type);
+        if (!group) continue;
+        total += group.total;
+        avail += group.avail;
+      }
       return { ...c, total, avail };
     }).filter(c => c.total > 0);
 
-    statusBar.innerHTML =
+    const statusHtml =
       Object.entries(FMS).map(([code, f]) => {
         const n = byFms[code] || 0;
         const cls = ['lst-chip', n ? '' : 'lst-zero', code === '5' && n ? 'lst-alert' : ''].join(' ');
@@ -3359,6 +3370,10 @@
         const warn = c.avail === 0 ? 'color:#ff5252' : '';
         return `<span class="lst-chip" title="${c.label} frei / gesamt"><span>${c.label} frei</span><b style="${warn}">${c.avail}/${c.total}</b></span>`;
       }).join('');
+    if (statusBar.__lstHtml !== statusHtml) {
+      statusBar.innerHTML = statusHtml;
+      statusBar.__lstHtml = statusHtml;
+    }
   }
 
   // ---------- Wachenübersicht ----------
@@ -4555,6 +4570,7 @@
       if (!listReady) return;
       // Neuer Einsatz
       entry.classList.add('lst-new');
+      applyOpenFilter(entry, id, sprechMissions);
       setTimeout(() => { entry.classList.remove('lst-new'); scheduleSweep([id]); }, CFG.newMissionFlashMs);
       const list = entry.closest('[id^="mission_list"]');
       const kind = list && LIST_SOUND[list.id];
@@ -4580,12 +4596,11 @@
     if (id && sprechMissions.has(id)) return true;
     const pat = [...entry.querySelectorAll('.mission_patient .alert-danger, .mission_patient .alert')].some(a => /benötigen/i.test(a.textContent));
     if (pat) return true;
-    const miss = document.getElementById('mission_missing_' + id);
-    if (miss && miss.textContent.trim() && getComputedStyle(miss).display !== 'none') return true;
     return false;
   }
   function applyOpenFilter(entry, id, sprechMissions) {
     const hide = onlyReinforcements ? !entry.classList.contains('lst-missing') : onlyOpen && !needsAction(entry, id, sprechMissions);
+    if (entry.classList.contains('lst-hidden-done') === hide) return;
     entry.classList.toggle('lst-hidden-done', hide);
   }
   function updateOpenFilterBar() {
@@ -4597,25 +4612,43 @@
       bar = document.createElement('div');
       bar.id = 'lst-openfilter';
       body.insertBefore(bar, body.firstChild);
+      bar.innerHTML = `<button type="button" data-lst-onlyopen="1"
+        title="Nur Einsätze zeigen, bei denen etwas zu tun ist">Nur offene</button>
+        <button type="button" data-lst-reinforcements title="Zeigt Einsätze, bei denen das Spiel fehlende Mittel meldet">Nachforderung offen</button>
+        <button type="button" data-lst-show-all title="Wieder alle Einsätze zeigen" hidden></button>`;
     }
-    const html = `<button type="button" data-lst-onlyopen="1" class="${onlyOpen && !onlyReinforcements ? 'lst-on' : ''}" aria-pressed="${onlyOpen && !onlyReinforcements}"
-      title="Nur Einsätze zeigen, bei denen etwas zu tun ist (rot, FEHLT, Patient fordert etwas, Sprechwunsch)">${onlyOpen && !onlyReinforcements ? '☑' : '☐'} Nur offene</button>
-      <button type="button" data-lst-reinforcements class="${onlyReinforcements ? 'lst-on' : ''}" aria-pressed="${onlyReinforcements}" title="Zeigt Einsätze, bei denen das Spiel fehlende Mittel meldet">Nachforderung offen</button>
-      ${(onlyOpen || onlyReinforcements) && hiddenCount ? `<span data-lst-onlyopen="1" title="Klick: wieder alle zeigen">${hiddenCount} ausgeblendet</span>` : ''}`;
-    if (bar.__lstHtml !== html) { bar.innerHTML = html; bar.__lstHtml = html; }
+    const sync = (selector, active) => {
+      const button = bar.querySelector(selector);
+      button.classList.toggle('lst-on', active);
+      if (button.getAttribute('aria-pressed') !== String(active)) button.setAttribute('aria-pressed', String(active));
+    };
+    sync('[data-lst-onlyopen]', onlyOpen && !onlyReinforcements);
+    sync('[data-lst-reinforcements]', onlyReinforcements);
+    const all = bar.querySelector('[data-lst-show-all]');
+    all.hidden = !hiddenCount;
+    const label = hiddenCount + ' ausgeblendet';
+    if (all.textContent !== label) all.textContent = label;
   }
-  document.addEventListener('click', e => {
-    const t = e.target.closest && e.target.closest('[data-lst-onlyopen],[data-lst-reinforcements]');
-    if (!t) return;
-    e.preventDefault(); e.stopPropagation();
-    if (t.hasAttribute('data-lst-reinforcements')) onlyReinforcements = !onlyReinforcements;
-    else {
-      onlyOpen = t.tagName !== 'SPAN' && (onlyReinforcements || !onlyOpen);
-      onlyReinforcements = false;
-    }
+  function setMissionFilter(action) {
+    const openWasActive = onlyOpen && !onlyReinforcements;
+    const reinforcementsWereActive = onlyReinforcements;
+    onlyOpen = action === 'open' && !openWasActive;
+    onlyReinforcements = action === 'reinforcements' && !reinforcementsWereActive;
     safeSet(OPEN_FILTER_KEY, onlyOpen ? '1' : '0');
     safeSet('lst-only-reinforcements', onlyReinforcements ? '1' : '0');
-    sweepMissionList();
+    const sprechMissions = new Set(state.sprech.values());
+    document.querySelectorAll('.missionSideBarEntry').forEach(entry => {
+      applyOpenFilter(entry, entry.getAttribute('mission_id'), sprechMissions);
+    });
+    updateOpenFilterBar();
+  }
+  document.addEventListener('click', e => {
+    const t = e.target.closest?.('#lst-openfilter button');
+    if (!t) return;
+    e.preventDefault(); e.stopPropagation();
+    if (t.hasAttribute('data-lst-reinforcements')) setMissionFilter('reinforcements');
+    else if (t.hasAttribute('data-lst-onlyopen')) setMissionFilter('open');
+    else setMissionFilter('all');
   }, true);
 
   // ---------------------------------------------------------------------------
@@ -4849,31 +4882,46 @@
 
   const missionsBody = document.getElementById('missions-panel-body');
   if (missionsBody) {
-    const updateListTotals = throttleRaf(() => { trackDone(); trackMissions(); renderCounts(true); });
-    const wrapper = '.lst-enroute,.lst-entry-toggle,.lst-credits,.lst-missing-badge,#lst-openfilter';
+    const updateListTotals = throttleRaf(() => { trackDone(); renderCounts(true); });
+    const updateMissionStats = throttleRaf(trackMissions);
+    const wrapper = '.lst-enroute,.lst-entry-toggle,.lst-credits,.lst-missing-badge,.lst-soon-badge,.lst-sw-badge,#lst-openfilter';
+    const countdown = '[id^="mission_overview_countdown_"],[timeleft]';
+    const missionEntry = '.missionSideBarEntry';
     const gameClasses = value => String(value || '').split(/\s+/).filter(c => c && !c.startsWith('lst-')).join(' ');
     new MutationObserver(records => {
       const ids = new Set();
-      let structural = false;
+      let structural = false, totalsChanged = false, statusChanged = false;
       for (const record of records) {
         const node = record.target.nodeType === 1 ? record.target : record.target.parentElement;
-        if (!node || node.closest(wrapper)) continue;
+        if (!node || node.closest(wrapper) || node.closest(countdown)) continue;
         if (record.type === 'attributes') {
-          if (record.attributeName === 'class' && gameClasses(record.oldValue) === gameClasses(node.getAttribute('class'))) continue;
+          if (record.attributeName === 'class') {
+            const before = gameClasses(record.oldValue).split(' ');
+            const after = gameClasses(node.getAttribute('class')).split(' ');
+            if (before.join(' ') === after.join(' ')) continue;
+            const changed = key => before.includes(key) !== after.includes(key);
+            if (changed('mission_deleted')) totalsChanged = true;
+            if (changed('mission_panel_yellow') || changed('mission_panel_green')) statusChanged = true;
+          }
           if (record.attributeName === 'style' && !node.id.startsWith('mission_missing_')) continue;
+          if (record.attributeName === 'data-sortable-by') totalsChanged = true;
         }
         if (record.type === 'childList' &&
             [...record.addedNodes, ...record.removedNodes].every(child => child.nodeType === 1 && child.matches(wrapper))) continue;
-        const id = node.closest('.missionSideBarEntry')?.getAttribute('mission_id');
+        const id = node.closest(missionEntry)?.getAttribute('mission_id');
         if (id) ids.add(id);
-        else if (record.type === 'childList') structural = true;
+        if (record.type === 'childList') {
+          const changed = [...record.addedNodes, ...record.removedNodes];
+          if (changed.some(child => child.nodeType === 1 && (child.matches(missionEntry) || child.querySelector(missionEntry)))) structural = true;
+          if (id && changed.some(child => child.nodeType === 1 &&
+              (child.matches('.mission_panel_yellow,.mission_panel_green') || child.querySelector('.mission_panel_yellow,.mission_panel_green')))) statusChanged = true;
+        }
       }
-      if (structural || ids.size) {
-        scheduleSweep(structural ? null : ids);
-        updateListTotals();
-      }
+      if (structural || ids.size) scheduleSweep(structural ? null : ids);
+      if (totalsChanged && !structural) updateListTotals();
+      if (structural || totalsChanged || statusChanged) updateMissionStats();
     }).observe(missionsBody, { childList: true, subtree: true, characterData: true,
-      attributes: true, attributeFilter: ['class', 'style'], attributeOldValue: true });
+      attributes: true, attributeFilter: ['class', 'style', 'data-sortable-by'], attributeOldValue: true });
   }
 
 
